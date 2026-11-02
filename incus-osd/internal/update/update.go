@@ -61,7 +61,7 @@ func CheckRespectMaintenanceWindows(ctx context.Context, s *state.State) error {
 			go func() { //nolint:gosec
 				time.Sleep(sleepDuration)
 
-				err := Check(context.Background(), s) //nolint:contextcheck
+				err := Check(context.Background(), s, providers.LatestVersion) //nolint:contextcheck
 				if err != nil {
 					slog.ErrorContext(ctx, "Error checking for updates", slog.Any("error", err))
 				}
@@ -73,28 +73,13 @@ func CheckRespectMaintenanceWindows(ctx context.Context, s *state.State) error {
 		return nil
 	}
 
-	return Check(ctx, s)
+	return Check(ctx, s, providers.LatestVersion)
 }
 
 // Check runs a full (applications and OS) update check regardless of any defined
 // maintenance windows. Typically this should be called  as the system starts up.
-func Check(ctx context.Context, s *state.State) error {
-	err := CheckSecureBoot(ctx, s, false, false)
-	if err != nil {
-		return err
-	}
-
-	err = CheckApplications(ctx, s, nil, false, false)
-	if err != nil {
-		return err
-	}
-
-	err = CheckOS(ctx, s, false, false)
-	if err != nil {
-		return err
-	}
-
-	return nil
+func Check(ctx context.Context, s *state.State, version string) error {
+	return doCheck(ctx, s, false, false, version)
 }
 
 // CheckWithEmptyCache runs a full (applications and OS) update check regardless
@@ -102,20 +87,24 @@ func Check(ctx context.Context, s *state.State) error {
 // to ensure the very latest updates are available. Typically this should one be
 // called in response to a user specifically requesting an update check.
 // Secure Boot key updates can be skipped for systems where they must be applied manually.
-func CheckWithEmptyCache(ctx context.Context, s *state.State, skipSecureBoot bool) error {
+func CheckWithEmptyCache(ctx context.Context, s *state.State, skipSecureBoot bool, version string) error {
+	return doCheck(ctx, s, true, skipSecureBoot, version)
+}
+
+func doCheck(ctx context.Context, s *state.State, clearCache bool, skipSecureBoot bool, version string) error {
 	if !skipSecureBoot {
-		err := CheckSecureBoot(ctx, s, true, false)
+		err := CheckSecureBoot(ctx, s, version, clearCache, false)
 		if err != nil {
 			return err
 		}
 	}
 
-	err := CheckApplications(ctx, s, nil, true, false)
+	err := CheckApplications(ctx, s, nil, version, clearCache, false)
 	if err != nil {
 		return err
 	}
 
-	err = CheckOS(ctx, s, true, false)
+	err = CheckOS(ctx, s, version, clearCache, false)
 	if err != nil {
 		return err
 	}
@@ -124,7 +113,7 @@ func CheckWithEmptyCache(ctx context.Context, s *state.State, skipSecureBoot boo
 }
 
 // CheckSecureBoot checks for an available Secure Boot update.
-func CheckSecureBoot(ctx context.Context, s *state.State, clearCache bool, forceApplyUpdate bool) error {
+func CheckSecureBoot(ctx context.Context, s *state.State, version string, clearCache bool, forceApplyUpdate bool) error {
 	// Only check for updates if Secure Boot is enabled.
 	if s.SecureBootDisabled {
 		return nil
@@ -147,7 +136,7 @@ func CheckSecureBoot(ctx context.Context, s *state.State, clearCache bool, force
 	s.System.Update.State.Status = "Checking for Secure Boot updates"
 
 	// Check for and apply any Secure Boot key updates before performing any OS or application updates.
-	_, err = checkAndDownloadUpdate(ctx, s, t, p, TypeSecureBoot, "", forceApplyUpdate)
+	_, err = checkAndDownloadUpdate(ctx, s, t, p, TypeSecureBoot, "", version, forceApplyUpdate)
 	if err != nil {
 		s.System.Update.State.Status = "Failed to check for Secure Boot key updates"
 		showModalError(ctx, s.OS.Name, s.System.Update.State.Status, err, p)
@@ -165,7 +154,7 @@ func CheckSecureBoot(ctx context.Context, s *state.State, clearCache bool, force
 // CheckApplications checks a specified list of applications for any available updates and will install
 // any application not currently installed. If no applications are specified, all currently installed
 // applications will be checked.
-func CheckApplications(ctx context.Context, s *state.State, toInstall []string, clearCache bool, forceApplyUpdate bool) error {
+func CheckApplications(ctx context.Context, s *state.State, toInstall []string, version string, clearCache bool, forceApplyUpdate bool) error {
 	p, t, err := updateCommonPrep(ctx, s, clearCache)
 	if err != nil {
 		return err
@@ -191,7 +180,7 @@ func CheckApplications(ctx context.Context, s *state.State, toInstall []string, 
 	appsUpdated := map[string]string{}
 
 	for _, appName := range toInstall {
-		newAppVersion, err := checkAndDownloadUpdate(ctx, s, t, p, TypeApplication, appName, forceApplyUpdate)
+		newAppVersion, err := checkAndDownloadUpdate(ctx, s, t, p, TypeApplication, appName, version, forceApplyUpdate)
 		if err != nil {
 			s.System.Update.State.Status = "Failed to check for update for application '" + appName + "'"
 			showModalError(ctx, s.OS.Name, s.System.Update.State.Status, err, p)
@@ -238,7 +227,7 @@ func CheckApplications(ctx context.Context, s *state.State, toInstall []string, 
 }
 
 // CheckOS checks for an available OS update.
-func CheckOS(ctx context.Context, s *state.State, clearCache bool, forceApplyUpdate bool) error {
+func CheckOS(ctx context.Context, s *state.State, version string, clearCache bool, forceApplyUpdate bool) error {
 	p, t, err := updateCommonPrep(ctx, s, clearCache)
 	if err != nil {
 		return err
@@ -249,7 +238,7 @@ func CheckOS(ctx context.Context, s *state.State, clearCache bool, forceApplyUpd
 	s.System.Update.State.Status = "Checking for OS updates"
 
 	// Check for the latest OS update.
-	newInstalledOSVersion, err := checkAndDownloadUpdate(ctx, s, t, p, TypeOS, "", forceApplyUpdate)
+	newInstalledOSVersion, err := checkAndDownloadUpdate(ctx, s, t, p, TypeOS, "", version, forceApplyUpdate)
 	if err != nil {
 		s.System.Update.State.Status = "Failed to check for OS updates"
 		showModalError(ctx, s.OS.Name, s.System.Update.State.Status, err, p)
@@ -383,7 +372,7 @@ func rebootSystem(ctx context.Context, s *state.State) error {
 }
 
 // checkAndDownloadUpdate performs a check for the specified update, and if found attempts to download it.
-func checkAndDownloadUpdate(ctx context.Context, s *state.State, t *tui.TUI, p providers.Provider, ut Type, appName string, forceApplyUpdate bool) (string, error) {
+func checkAndDownloadUpdate(ctx context.Context, s *state.State, t *tui.TUI, p providers.Provider, ut Type, appName string, version string, forceApplyUpdate bool) (string, error) {
 	s.UpdateMutex.Lock()
 	defer s.UpdateMutex.Unlock()
 
@@ -404,17 +393,17 @@ func checkAndDownloadUpdate(ctx context.Context, s *state.State, t *tui.TUI, p p
 
 	switch ut {
 	case TypeSecureBoot:
-		update, err = p.GetSecureBootCertUpdate(ctx, providers.LatestVersion)
+		update, err = p.GetSecureBootCertUpdate(ctx, version)
 	case TypeOS:
-		update, err = p.GetOSUpdate(ctx, providers.LatestVersion)
+		update, err = p.GetOSUpdate(ctx, version)
 	case TypeApplication:
-		update, err = p.GetApplicationUpdate(ctx, appName, providers.LatestVersion)
+		update, err = p.GetApplicationUpdate(ctx, appName, version)
 	default:
 		return "", errors.New("unrecognized update type '" + ut.String() + "'")
 	}
 
 	if err != nil {
-		if errors.Is(err, providers.ErrNoUpdateAvailable) {
+		if version == providers.LatestVersion && errors.Is(err, providers.ErrNoUpdateAvailable) {
 			slog.DebugContext(ctx, ut.String()+" update provider doesn't currently have any update", "channel", s.System.Update.Config.Channel)
 
 			return "", nil
