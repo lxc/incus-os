@@ -152,8 +152,8 @@ func (c *cmdAdminOSSystem) command() *cobra.Command {
 					description: "Set the device backing an interface or bond member up or down",
 					endpoint:    "system/network",
 					dataArgs:    []string{"name", "up|down"},
-					dataFunc: func(args []string) (any, error) {
-						return api.SystemNetworkLink{Name: args[0], State: args[1]}, nil
+					dataFunc: func(args []string) (map[string]any, error) {
+						return map[string]any{"name": args[0], "state": args[1]}, nil
 					},
 				}
 
