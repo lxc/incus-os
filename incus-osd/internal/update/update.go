@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -506,6 +507,11 @@ func checkAndDownloadUpdate(ctx context.Context, s *state.State, t *tui.TUI, p p
 
 		updateNeeded = update.Version() != app.Version()
 
+		// Applications tied to the OS version only switch on reboot, so don't download the same update again.
+		if app.RequiresMatchingOSVersion() && slices.Contains(app.AvailableVersions(), update.Version()) {
+			updateNeeded = false
+		}
+
 		if updateNeeded && app.Version() != "" && !update.IsNewerThan(app.Version()) {
 			return "", errors.New("local application " + appName + " version (" + app.Version() + ") is newer than available update (" + update.Version() + "); skipping")
 		}
@@ -517,7 +523,7 @@ func checkAndDownloadUpdate(ctx context.Context, s *state.State, t *tui.TUI, p p
 	if updateNeeded {
 		recordStatus(s, ut, appName, api.SystemUpdateStatusUpdatePending)
 	} else {
-		recordStatus(s, ut, appName, installedStatus(s, ut))
+		recordStatus(s, ut, appName, versionStatus(ctx, s, ut, appName, update.Version()))
 	}
 
 	// Apply the update.
@@ -528,14 +534,14 @@ func checkAndDownloadUpdate(ctx context.Context, s *state.State, t *tui.TUI, p p
 			return "", err
 		}
 
-		version, err := applyUpdate(ctx, s, t, update, appName)
+		newVersion, err := applyUpdate(ctx, s, t, update, appName)
 		if err != nil {
 			return "", err
 		}
 
-		recordStatus(s, ut, appName, appliedStatus(ctx, s, ut, appName, update.Version()))
+		recordStatus(s, ut, appName, versionStatus(ctx, s, ut, appName, update.Version()))
 
-		return version, nil
+		return newVersion, nil
 	} else if !s.OS.SystemIsReady {
 		if ut == TypeApplication {
 			slog.DebugContext(ctx, "System is already running latest application version", "application", appName, "channel", s.System.Update.Config.Channel, "version", update.Version())
@@ -569,19 +575,28 @@ func installedStatus(s *state.State, ut Type) api.SystemUpdateStatus {
 	return api.SystemUpdateStatusUpToDate
 }
 
-// appliedStatus returns the update status after applying an update.
-func appliedStatus(ctx context.Context, s *state.State, ut Type, appName string, version string) api.SystemUpdateStatus {
+// versionStatus returns the update status given the latest available version.
+func versionStatus(ctx context.Context, s *state.State, ut Type, appName string, version string) api.SystemUpdateStatus {
 	if ut != TypeApplication {
 		return installedStatus(s, ut)
 	}
 
-	// An application update is held back when running from the backup image.
 	app, err := applications.Load(ctx, s, appName)
-	if err != nil || app.Version() != version {
+	if err != nil {
 		return api.SystemUpdateStatusUpdatePending
 	}
 
-	return api.SystemUpdateStatusUpToDate
+	if app.Version() == version {
+		return api.SystemUpdateStatusUpToDate
+	}
+
+	// Applications tied to the OS version only switch on reboot.
+	if app.RequiresMatchingOSVersion() && slices.Contains(app.AvailableVersions(), version) {
+		return api.SystemUpdateStatusNeedsReboot
+	}
+
+	// An application update is held back when running from the backup image.
+	return api.SystemUpdateStatusUpdatePending
 }
 
 func applyUpdate(ctx context.Context, s *state.State, t *tui.TUI, update providers.CommonUpdate, appName string) (string, error) {
