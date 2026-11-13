@@ -19,6 +19,7 @@ Cisco
 CPUs
 cron
 CSM
+CUDA
 customizations
 customizer
 datastore
@@ -33,6 +34,7 @@ DHCP
 DNS
 ECDSA
 EFI
+EGL
 EOF
 ESXi
 FAT
@@ -43,6 +45,7 @@ Furo
 FuturFusion
 GiB
 Github
+GLX
 GPG
 GPUs
 GUID
@@ -109,7 +112,9 @@ NVRAM
 OCI
 oddlama
 OEM
+OpenCL
 OpenFGA
+OpenGL
 OpenMetrics
 OpenStack
 OSD
@@ -184,6 +189,8 @@ VMware
 VPN
 VXLAN
 vSphere
+Vulkan
+Wayland
 WireGuard
 WWN
 Xen
