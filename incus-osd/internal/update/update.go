@@ -3,6 +3,7 @@ package update
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -21,6 +22,9 @@ import (
 	"github.com/lxc/incus-os/incus-osd/internal/systemd"
 	"github.com/lxc/incus-os/incus-osd/internal/tui"
 )
+
+// ErrRebootRequired is returned when an application can't be used with the running OS version.
+var ErrRebootRequired = errors.New("the system needs to be updated and rebooted first")
 
 const (
 	// UpdateCheckJob represents the job to check for system updates.
@@ -175,7 +179,7 @@ func CheckSecureBoot(ctx context.Context, s *state.State, clearCache bool, force
 	s.System.Update.State.Status = "Checking for Secure Boot updates"
 
 	// Check for and apply any Secure Boot key updates before performing any OS or application updates.
-	_, err = checkAndDownloadUpdate(ctx, s, t, p, TypeSecureBoot, "", forceApplyUpdate)
+	_, err = checkAndDownloadUpdate(ctx, s, t, p, TypeSecureBoot, "", providers.LatestVersion, forceApplyUpdate)
 	if err != nil {
 		s.System.Update.State.Status = "Failed to check for Secure Boot key updates"
 		showModalError(ctx, s.OS.Name, s.System.Update.State.Status, err, p)
@@ -225,16 +229,25 @@ func CheckApplications(ctx context.Context, s *state.State, toInstall []string, 
 	appsUpdated := map[string]string{}
 
 	for _, appName := range toInstall {
-		newAppVersion, err := checkAndDownloadUpdate(ctx, s, t, p, TypeApplication, appName, forceApplyUpdate)
-		if err != nil {
-			s.System.Update.State.Status = "Failed to check for update for application '" + appName + "'"
-			showModalError(ctx, s.OS.Name, s.System.Update.State.Status, err, p)
+		for _, version := range applicationVersions(ctx, s, appName) {
+			newAppVersion, err := checkAndDownloadUpdate(ctx, s, t, p, TypeApplication, appName, version, forceApplyUpdate)
+			if err != nil {
+				s.System.Update.State.Status = "Failed to check for update for application '" + appName + "'"
+				showModalError(ctx, s.OS.Name, s.System.Update.State.Status, err, p)
 
-			continue
-		}
+				// Let the caller know when an application can't be used until the system is rebooted.
+				if errors.Is(err, ErrRebootRequired) && s.OS.SystemIsReady {
+					dismissUpdateModal(t)
 
-		if newAppVersion != "" {
-			appsUpdated[appName] = newAppVersion
+					return err
+				}
+
+				break
+			}
+
+			if newAppVersion != "" {
+				appsUpdated[appName] = newAppVersion
+			}
 		}
 	}
 
@@ -271,6 +284,23 @@ func CheckApplications(ctx context.Context, s *state.State, toInstall []string, 
 	return nil
 }
 
+// applicationVersions returns the versions of an application to look for, in order.
+func applicationVersions(ctx context.Context, s *state.State, appName string) []string {
+	app, err := applications.Load(ctx, s, appName)
+	if err != nil || !app.RequiresMatchingOSVersion() {
+		return []string{providers.LatestVersion}
+	}
+
+	// Nothing more to fetch if the version matching the running system is already present.
+	err = systemd.VerifyExtension(ctx, filepath.Join(systemd.LocalExtensionsPath, s.OS.RunningRelease, appName+".raw"))
+	if err == nil {
+		return []string{providers.LatestVersion}
+	}
+
+	// Applications tied to the OS version also need the version matching the running system.
+	return []string{s.OS.RunningRelease, providers.LatestVersion}
+}
+
 // CheckOS checks for an available OS update.
 func CheckOS(ctx context.Context, s *state.State, clearCache bool, forceApplyUpdate bool) error {
 	progressDone := trackProgress(s)
@@ -286,7 +316,7 @@ func CheckOS(ctx context.Context, s *state.State, clearCache bool, forceApplyUpd
 	s.System.Update.State.Status = "Checking for OS updates"
 
 	// Check for the latest OS update.
-	newInstalledOSVersion, err := checkAndDownloadUpdate(ctx, s, t, p, TypeOS, "", forceApplyUpdate)
+	newInstalledOSVersion, err := checkAndDownloadUpdate(ctx, s, t, p, TypeOS, "", providers.LatestVersion, forceApplyUpdate)
 	if err != nil {
 		s.System.Update.State.Status = "Failed to check for OS updates"
 		showModalError(ctx, s.OS.Name, s.System.Update.State.Status, err, p)
@@ -420,7 +450,7 @@ func rebootSystem(ctx context.Context, s *state.State) error {
 }
 
 // checkAndDownloadUpdate performs a check for the specified update, and if found attempts to download it.
-func checkAndDownloadUpdate(ctx context.Context, s *state.State, t *tui.TUI, p providers.Provider, ut Type, appName string, forceApplyUpdate bool) (string, error) {
+func checkAndDownloadUpdate(ctx context.Context, s *state.State, t *tui.TUI, p providers.Provider, ut Type, appName string, version string, forceApplyUpdate bool) (string, error) {
 	s.UpdateMutex.Lock()
 	defer s.UpdateMutex.Unlock()
 
@@ -441,16 +471,21 @@ func checkAndDownloadUpdate(ctx context.Context, s *state.State, t *tui.TUI, p p
 
 	switch ut {
 	case TypeSecureBoot:
-		update, err = p.GetSecureBootCertUpdate(ctx)
+		update, err = p.GetSecureBootCertUpdate(ctx, version)
 	case TypeOS:
-		update, err = p.GetOSUpdate(ctx)
+		update, err = p.GetOSUpdate(ctx, version)
 	case TypeApplication:
-		update, err = p.GetApplicationUpdate(ctx, appName)
+		update, err = p.GetApplicationUpdate(ctx, appName, version)
 	default:
 		return "", errors.New("unrecognized update type '" + ut.String() + "'")
 	}
 
 	if err != nil {
+		// A specific version is only requested for applications tied to the running system.
+		if errors.Is(err, providers.ErrNoUpdateAvailable) && version != providers.LatestVersion {
+			return "", fmt.Errorf("application %s isn't available for %s version %s, %w", appName, s.OS.Name, version, ErrRebootRequired)
+		}
+
 		if errors.Is(err, providers.ErrNoUpdateAvailable) {
 			slog.DebugContext(ctx, ut.String()+" update provider doesn't currently have any update", "channel", s.System.Update.Config.Channel)
 
@@ -512,7 +547,12 @@ func checkAndDownloadUpdate(ctx context.Context, s *state.State, t *tui.TUI, p p
 			updateNeeded = false
 		}
 
-		if updateNeeded && app.Version() != "" && !update.IsNewerThan(app.Version()) {
+		// A specific version is only requested when it's missing from disk.
+		if version != providers.LatestVersion {
+			updateNeeded = true
+		}
+
+		if updateNeeded && version == providers.LatestVersion && app.Version() != "" && !update.IsNewerThan(app.Version()) {
 			return "", errors.New("local application " + appName + " version (" + app.Version() + ") is newer than available update (" + update.Version() + "); skipping")
 		}
 	default:
