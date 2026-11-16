@@ -1201,6 +1201,13 @@ func (s *Server) apiApplicationsSwitchVersion(w http.ResponseWriter, r *http.Req
 		return
 	}
 
+	// Applications tied to the OS version always follow the running system.
+	if app.RequiresMatchingOSVersion() {
+		_ = response.BadRequest(errors.New("the application version is tied to the OS version")).Render(w)
+
+		return
+	}
+
 	// Get the specific application version to switch to, if specified.
 	type versionInfo struct {
 		Version string `json:"version"`
