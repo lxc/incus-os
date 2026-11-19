@@ -119,6 +119,9 @@ func ApplyNetworkConfiguration(ctx context.Context, s *state.State, networkCfg *
 		return err
 	}
 
+	// Keep the old systemd-resolved configuration, to restart systemd-resolved only when it changes.
+	oldResolvedCfg, _ := os.ReadFile(systemd.SystemdResolvedConfigFile)
+
 	err = generateNetworkConfiguration(ctx, networkCfg)
 	if err != nil {
 		return err
@@ -156,6 +159,15 @@ func ApplyNetworkConfiguration(ctx context.Context, s *state.State, networkCfg *
 	err = systemd.RestartUnit(ctx, "systemd-networkd")
 	if err != nil {
 		return err
+	}
+
+	// Restart systemd-resolved if the DNS configuration of the loopbacks changed.
+	newResolvedCfg, _ := os.ReadFile(systemd.SystemdResolvedConfigFile)
+	if !bytes.Equal(oldResolvedCfg, newResolvedCfg) {
+		err = systemd.RestartUnit(ctx, "systemd-resolved")
+		if err != nil {
+			return err
+		}
 	}
 
 	// Wait for the network to apply.
@@ -238,7 +250,7 @@ func ValidateNetworkConfiguration(ctx context.Context, networkCfg *api.SystemNet
 
 	for _, iface := range networkCfg.Interfaces {
 		if slices.Contains(names, iface.Name) {
-			return errors.New("duplicate interface/bond/vlan/wireguard name: " + iface.Name)
+			return errors.New("duplicate interface/bond/vlan/wireguard/loopback name: " + iface.Name)
 		}
 
 		if slices.Contains(macs, iface.Hwaddr) {
@@ -252,7 +264,7 @@ func ValidateNetworkConfiguration(ctx context.Context, networkCfg *api.SystemNet
 
 	for _, bond := range networkCfg.Bonds {
 		if slices.Contains(names, bond.Name) {
-			return errors.New("duplicate interface/bond/vlan/wireguard name: " + bond.Name)
+			return errors.New("duplicate interface/bond/vlan/wireguard/loopback name: " + bond.Name)
 		}
 
 		names = append(names, bond.Name)
@@ -290,7 +302,7 @@ func ValidateNetworkConfiguration(ctx context.Context, networkCfg *api.SystemNet
 
 	for _, vlan := range networkCfg.VLANs {
 		if slices.Contains(names, vlan.Name) {
-			return errors.New("duplicate interface/bond/vlan/wireguard name: " + vlan.Name)
+			return errors.New("duplicate interface/bond/vlan/wireguard/loopback name: " + vlan.Name)
 		}
 
 		names = append(names, vlan.Name)
@@ -299,11 +311,20 @@ func ValidateNetworkConfiguration(ctx context.Context, networkCfg *api.SystemNet
 
 	for _, wg := range networkCfg.Wireguard {
 		if slices.Contains(names, wg.Name) {
-			return errors.New("duplicate interface/bond/vlan/wireguard name: " + wg.Name)
+			return errors.New("duplicate interface/bond/vlan/wireguard/loopback name: " + wg.Name)
 		}
 
 		names = append(names, wg.Name)
 		numIPs += len(wg.Addresses)
+	}
+
+	for _, loopback := range networkCfg.Loopbacks {
+		if slices.Contains(names, loopback.Name) {
+			return errors.New("duplicate interface/bond/vlan/wireguard/loopback name: " + loopback.Name)
+		}
+
+		names = append(names, loopback.Name)
+		numIPs += len(loopback.Addresses)
 	}
 
 	if numIPs == 0 {
@@ -330,6 +351,11 @@ func ValidateNetworkConfiguration(ctx context.Context, networkCfg *api.SystemNet
 	}
 
 	err = validateWireguard(networkCfg)
+	if err != nil {
+		return err
+	}
+
+	err = validateLoopbacks(networkCfg.Loopbacks)
 	if err != nil {
 		return err
 	}
@@ -426,6 +452,16 @@ func UpdateNetworkState(ctx context.Context, n *api.SystemNetwork) error {
 		wgState.Roles = wg.Roles
 		rolesFound = append(rolesFound, wg.Roles...)
 		n.State.Interfaces[wg.Name] = wgState
+	}
+
+	// State update for loopbacks.
+	for _, loopback := range n.Config.Loopbacks {
+		loopbackState, err := getInterfaceState(ctx, "loopback", loopback.Name, "", "", nil)
+		if err != nil {
+			return err
+		}
+
+		n.State.Interfaces[loopback.Name] = loopbackState
 	}
 
 	// Ensure required roles exist.
@@ -908,7 +944,7 @@ func getInterfaceState(ctx context.Context, ifaceType string, iface string, hwad
 	switch ifaceType {
 	case "interface", "bond_member":
 		underlyingDevice = "_p" + strings.ToLower(strings.ReplaceAll(hwaddr, ":", ""))
-	case "bond", "physical":
+	case "bond", "physical", "loopback":
 		underlyingDevice = iface
 	case "vlan":
 		if hwaddr == "" {
@@ -1204,7 +1240,65 @@ func generateNetworkConfiguration(ctx context.Context, networkCfg *api.SystemNet
 		_ = os.Remove(systemd.SystemdTimesyncConfigFile)
 	}
 
+	// Generate the systemd-resolved configuration for the DNS settings of the loopbacks.
+	resolvedCfg := generateResolvedConfiguration(*networkCfg)
+	if resolvedCfg != "" {
+		err := os.MkdirAll(filepath.Dir(systemd.SystemdResolvedConfigFile), 0o755)
+		if err != nil {
+			return err
+		}
+
+		err = os.WriteFile(systemd.SystemdResolvedConfigFile, []byte(resolvedCfg), 0o644)
+		if err != nil {
+			return err
+		}
+	} else {
+		// If no loopback has DNS settings, remove any old config file that might exist.
+		_ = os.Remove(systemd.SystemdResolvedConfigFile)
+	}
+
 	return nil
+}
+
+// generateResolvedConfiguration returns the global systemd-resolved configuration for the DNS
+// settings of the loopbacks, or an empty string if no loopback has any.
+//
+// The settings can't be put on the loopback's own link: systemd-resolved sends the UDP queries for
+// the name servers of a link out of that link, and a dummy device drops them.
+func generateResolvedConfiguration(networkCfg api.SystemNetworkConfig) string {
+	nameservers := []string{}
+	searchDomains := []string{}
+
+	for _, loopback := range networkCfg.Loopbacks {
+		if loopback.DNS == nil {
+			continue
+		}
+
+		nameservers = append(nameservers, loopback.DNS.Nameservers...)
+		searchDomains = append(searchDomains, loopback.DNS.SearchDomains...)
+	}
+
+	if len(nameservers) == 0 && len(searchDomains) == 0 {
+		return ""
+	}
+
+	var b strings.Builder
+
+	_, _ = b.WriteString("[Resolve]\n")
+
+	if len(nameservers) > 0 {
+		_, _ = b.WriteString("DNS=" + strings.Join(nameservers, " ") + "\n")
+	}
+
+	if len(searchDomains) > 0 {
+		_, _ = b.WriteString("Domains=" + strings.Join(searchDomains, " ") + "\n")
+	}
+
+	if networkCfg.DNS != nil && networkCfg.DNS.DNSOverTLS {
+		_, _ = b.WriteString("DNSOverTLS=yes\n")
+	}
+
+	return b.String()
 }
 
 // waitForUdevInterfaceRename waits up to a provided timeout for udev to pickup and process
@@ -1684,6 +1778,16 @@ func generateNetdevFileContents(networkCfg api.SystemNetworkConfig) ([]networkdC
 		})
 	}
 
+	// Create the loopbacks as dummy devices. Their addresses aren't put on "lo", as systemd-resolved
+	// doesn't send any DNS query while the only routable addresses are on "lo", as on a host that
+	// only learns its routes through BGP.
+	for _, loopback := range networkCfg.Loopbacks {
+		ret = append(ret, networkdConfigFile{
+			Name:     "08-" + loopback.Name + ".netdev",
+			Contents: "[NetDev]\nName=" + loopback.Name + "\nKind=dummy\n",
+		})
+	}
+
 	return ret, nil
 }
 
@@ -2009,6 +2113,21 @@ func generateNetworkFileContents(ctx context.Context, networkCfg api.SystemNetwo
 		})
 	}
 
+	// Create networks for the loopbacks.
+	for _, loopback := range networkCfg.Loopbacks {
+		buf.Reset()
+		_, _ = buf.WriteString("[Match]\nName=" + loopback.Name + "\n\n[Link]\nRequiredForOnline=no\n\n[Network]\nLinkLocalAddressing=no\nConfigureWithoutCarrier=yes\n")
+
+		for _, address := range loopback.Addresses {
+			_, _ = buf.WriteString("Address=" + address + "\n")
+		}
+
+		ret = append(ret, networkdConfigFile{
+			Name:     "24-" + loopback.Name + ".network",
+			Contents: buf.String(),
+		})
+	}
+
 	return ret, nil
 }
 
@@ -2211,6 +2330,13 @@ func cleanupStaleDevices(ctx context.Context, oldCfg *api.SystemNetworkConfig, n
 			deleteInterfaces = append(deleteInterfaces, oldCfg.Wireguard[oldIndex].Name)
 
 			continue
+		}
+	}
+
+	// Check for deleted loopbacks.
+	for _, loopback := range oldCfg.Loopbacks {
+		if !slices.ContainsFunc(newCfg.Loopbacks, func(l api.SystemNetworkLoopback) bool { return l.Name == loopback.Name }) {
+			deleteInterfaces = append(deleteInterfaces, loopback.Name)
 		}
 	}
 
