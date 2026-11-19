@@ -52,6 +52,22 @@ type SystemNetworkConfig struct {
 	Bonds      []SystemNetworkBond      `json:"bonds,omitempty"      yaml:"bonds,omitempty"`
 	VLANs      []SystemNetworkVLAN      `json:"vlans,omitempty"      yaml:"vlans,omitempty"`
 	Wireguard  []SystemNetworkWireguard `json:"wireguard,omitempty"  yaml:"wireguard,omitempty"`
+	Loopbacks  []SystemNetworkLoopback  `json:"loopbacks,omitempty"  yaml:"loopbacks,omitempty"`
+}
+
+// SystemNetworkLoopback contains information about a loopback interface, a dummy interface whose
+// addresses are local to the system on every interface.
+type SystemNetworkLoopback struct {
+	Addresses []string                  `json:"addresses,omitempty" yaml:"addresses,omitempty"`
+	DNS       *SystemNetworkLoopbackDNS `json:"dns,omitempty"       yaml:"dns,omitempty"`
+	Name      string                    `json:"name"                yaml:"name"`
+}
+
+// SystemNetworkLoopbackDNS contains the DNS configuration of a loopback interface. It applies to
+// the whole system, as a loopback interface is always up.
+type SystemNetworkLoopbackDNS struct {
+	Nameservers   []string `json:"nameservers,omitempty"    yaml:"nameservers,omitempty"`
+	SearchDomains []string `json:"search_domains,omitempty" yaml:"search_domains,omitempty"`
 }
 
 // SystemNetworkInterface contains information about a network interface.
