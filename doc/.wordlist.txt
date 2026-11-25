@@ -6,6 +6,7 @@ Asus
 authenticode
 autonegotiation
 backend
+BGP
 BMC
 BYOSOFT
 CAs
@@ -186,3 +187,7 @@ Zabbly
 ZFS
 zram
 lockspace
+loopback
+namespace
+routable
+uplink
