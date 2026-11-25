@@ -1338,6 +1338,9 @@ func TestLoopbackValidation(t *testing.T) {
 		{api.SystemNetworkLoopback{Name: "loopback"}, "loopback 0 has no addresses"},
 		{api.SystemNetworkLoopback{Addresses: []string{"10.255.0.1/32"}}, "loopback 0 has no name"},
 		{api.SystemNetworkLoopback{Name: "lo", Addresses: []string{"10.255.0.1/32"}}, "loopback 0 name 'lo' is reserved for the loopback interface"},
+		{api.SystemNetworkLoopback{Name: "loopback", Addresses: []string{"10.255.0.1/32"}, DNS: &api.SystemNetworkLoopbackDNS{Nameservers: []string{"ns1.example.org"}}}, "loopback 0 nameserver 0 'ns1.example.org' isn't an IP address"},
+		{api.SystemNetworkLoopback{Name: "loopback", Addresses: []string{"10.255.0.1/32"}, DNS: &api.SystemNetworkLoopbackDNS{SearchDomains: []string{"example.org", ""}}}, "loopback 0 search domain 1 '' is invalid"},
+		{api.SystemNetworkLoopback{Name: "loopback", Addresses: []string{"10.255.0.1/32"}, DNS: &api.SystemNetworkLoopbackDNS{SearchDomains: []string{"a b"}}}, "loopback 0 search domain 0 'a b' is invalid"},
 	}
 
 	for _, tt := range tests {
@@ -1367,4 +1370,47 @@ func TestLoopbackValidation(t *testing.T) {
 	}
 
 	require.EqualError(t, ValidateNetworkConfiguration(context.TODO(), &cfg, false), "loopback 1 address 0 '2001:DB8:0::1/128' is a duplicate")
+}
+
+func TestLoopbackDNS(t *testing.T) {
+	t.Parallel()
+
+	// Without DNS settings on a loopback, there is no systemd-resolved configuration.
+	cfg := api.SystemNetworkConfig{
+		DNS:       &api.SystemNetworkDNS{Nameservers: []string{"192.0.2.1"}, DNSOverTLS: true},
+		Loopbacks: []api.SystemNetworkLoopback{{Name: "loopback", Addresses: []string{"10.255.0.11/32"}}},
+	}
+
+	require.Empty(t, generateResolvedConfiguration(cfg))
+
+	// The DNS settings of all loopbacks apply globally, with DNS over TLS from the system DNS settings.
+	cfg.Loopbacks = []api.SystemNetworkLoopback{
+		{
+			Name:      "loopback",
+			Addresses: []string{"10.255.0.11/32"},
+			DNS: &api.SystemNetworkLoopbackDNS{
+				Nameservers:   []string{"2001:db8::53", "192.0.2.53"},
+				SearchDomains: []string{"example.org"},
+			},
+		},
+		{
+			Name:      "anycast",
+			Addresses: []string{"192.0.2.10/32"},
+			DNS:       &api.SystemNetworkLoopbackDNS{SearchDomains: []string{"example.com"}},
+		},
+	}
+
+	err := ValidateNetworkConfiguration(context.TODO(), &cfg, true)
+	require.NoError(t, err)
+	require.Equal(t, "[Resolve]\nDNS=2001:db8::53 192.0.2.53\nDomains=example.org example.com\nDNSOverTLS=yes\n", generateResolvedConfiguration(cfg))
+
+	cfg.DNS = nil
+	require.Equal(t, "[Resolve]\nDNS=2001:db8::53 192.0.2.53\nDomains=example.org example.com\n", generateResolvedConfiguration(cfg))
+
+	// The loopback's own network file has no DNS settings.
+	cfgs, err := generateNetworkFileContents(context.TODO(), cfg)
+	require.NoError(t, err)
+	require.Len(t, cfgs, 2)
+	require.NotContains(t, cfgs[0].Contents, "DNS")
+	require.NotContains(t, cfgs[0].Contents, "Domains")
 }
