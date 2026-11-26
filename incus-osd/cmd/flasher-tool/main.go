@@ -43,12 +43,13 @@ var installSeed *apiseed.Install
 var networkSeed *apiseed.Network
 
 type cmdGlobal struct {
-	flagHelp    bool
-	flagVersion bool
-	flagImage   string
-	flagFormat  string
-	flagSeedTar string
-	flagChannel string
+	flagHelp      bool
+	flagVersion   bool
+	flagImage     string
+	flagFormat    string
+	flagSeedTar   string
+	flagChannel   string
+	flagServerURL string
 }
 
 func main() {
@@ -72,6 +73,7 @@ func main() {
 	app.Flags().StringVarP(&globalCmd.flagFormat, "format", "f", "", "Image format to download: 'iso' or 'img' (disables format prompt)")
 	app.Flags().StringVarP(&globalCmd.flagSeedTar, "seed", "s", "", "Path to install seed tar archive (advanced, disables interactive mode)")
 	app.Flags().StringVarP(&globalCmd.flagChannel, "channel", "c", "stable", "Update channel to download from (default: stable)")
+	app.Flags().StringVarP(&globalCmd.flagServerURL, "url", "u", "", "Image server URL to download from (default: Linux Containers CDN)")
 
 	// Help handling.
 	app.SetHelpCommand(&cobra.Command{
@@ -104,9 +106,13 @@ func (c *cmdGlobal) run(_ *cobra.Command, _ []string) error {
 	// Determine what image we should modify.
 	imageFilename := c.flagImage
 	if imageFilename == "" {
-		slog.InfoContext(ctx, "Fetching latest release from the Linux Containers CDN")
+		if c.flagServerURL == "" {
+			slog.InfoContext(ctx, "Fetching latest release from the Linux Containers CDN")
+		} else {
+			slog.InfoContext(ctx, "Fetching latest release from "+c.flagServerURL)
+		}
 
-		imageFilename, err = downloadCurrentIncusOSRelease(ctx, asker, c.flagFormat, c.flagChannel)
+		imageFilename, err = downloadCurrentIncusOSRelease(ctx, asker, c.flagFormat, c.flagChannel, c.flagServerURL)
 		if err != nil {
 			slog.ErrorContext(ctx, err.Error())
 
@@ -699,12 +705,20 @@ func injectSeedIntoImage(imageFilename string, data []byte) error {
 	return nil
 }
 
-func downloadCurrentIncusOSRelease(ctx context.Context, asker ask.Asker, imageFormat string, channel string) (string, error) {
+func downloadCurrentIncusOSRelease(ctx context.Context, asker ask.Asker, imageFormat string, channel string, serverURL string) (string, error) {
 	s := state.State{}
 	s.System.Provider.Config.Name = "images"
 	s.System.Update.Config.Channel = channel
 
-	provider, err := providers.Load(ctx, &s, true)
+	// The metadata signature can only be skipped when downloading over HTTPS.
+	ignoreSignedJSON := true
+
+	if serverURL != "" {
+		s.System.Provider.Config.Config = map[string]string{"server_url": serverURL}
+		ignoreSignedJSON = strings.HasPrefix(serverURL, "https://")
+	}
+
+	provider, err := providers.Load(ctx, &s, ignoreSignedJSON)
 	if err != nil {
 		return "", err
 	}
@@ -722,7 +736,7 @@ func downloadCurrentIncusOSRelease(ctx context.Context, asker ask.Asker, imageFo
 		return "", err
 	}
 
-	slog.InfoContext(ctx, "Downloading and decompressing IncusOS image ("+imageFormat+") version "+release.Version()+" from Linux Containers CDN")
+	slog.InfoContext(ctx, "Downloading and decompressing IncusOS image ("+imageFormat+") version "+release.Version())
 
 	// In the update metadata, the USB image installer is called "raw", so fixup the format name if needed.
 	providerFormatName := imageFormat
