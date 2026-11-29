@@ -38,6 +38,31 @@ def TestIncusOSAPIApplicationsIncus(install_image):
         if state["version"] != os_version:
             raise IncusOSException("incus application version mismatch (%s vs %s)" % (state["version"], os_version))
 
+        # Enable debug logging and verify the daemon gets restarted with it
+        config = result["metadata"]["config"]
+        config["logging"]["debug"] = True
+
+        result = vm.APIRequest("/1.0/applications/incus", method="PUT", body=json.dumps({"config": config}), use_unix_socket=True)
+        if result["status_code"] != 200:
+            raise IncusOSException("unexpected status code %d: %s" % (result["error_code"], result["error"]))
+
+        for _ in range(60):
+            if vm.RunCommand("pgrep", "-f", "incusd .* --debug", check=False).returncode == 0:
+                break
+
+            time.sleep(1)
+        else:
+            raise IncusOSException("incus daemon isn't running with debug logging")
+
+        vm.RunCommand("/opt/incus/lib/systemd/incusd", "waitready", "--timeout=120")
+
+        result = vm.APIRequest("/1.0/applications/incus")
+        if result["status_code"] != 200:
+            raise IncusOSException("unexpected status code %d: %s" % (result["error_code"], result["error"]))
+
+        if not result["metadata"]["config"]["logging"]["debug"]:
+            raise IncusOSException("debug logging isn't enabled")
+
         # Verify we can't install more than one primary application
         result = vm.APIRequest("/1.0/applications", method="POST", body="""{"name":"migration-manager"}""")
         if result["status_code"] == 200:
