@@ -974,7 +974,7 @@ func TestNetworkFileGeneration(t *testing.T) {
 	require.Equal(t, "22-uplink.network", cfgs[14].Name)
 	require.Equal(t, "[Match]\nName=uplink\n\n[Link]\nRequiredForOnline=yes\nRequiredFamilyForOnline=ipv4\nMTUBytes=1500\n\n[DHCP]\nClientIdentifier=mac\nRouteMetric=100\nUseMTU=true\n\n[DHCPv6]\nWithoutRA=solicit\n\n[Network]\nLinkLocalAddressing=ipv6\nIPv6AcceptRA=false\nDHCP=ipv4\n[Route]\nGateway=_dhcp4\nDestination=0.0.0.0/0\n\n", cfgs[14].Contents)
 	require.Equal(t, "23-wg0.network", cfgs[15].Name)
-	require.Equal(t, "[Match]\nName=wg0\n\n[Link]\nMTUBytes=1500\n\n[Network]\nLinkLocalAddressing=ipv6\nAddress=10.9.0.7/24\nAddress=fd25:6c9a:6c19::7/64\nIPv6AcceptRA=false\n[Route]\nGateway=10.9.0.3\nDestination=192.168.2.0/24\n\n", cfgs[15].Contents)
+	require.Equal(t, "[Match]\nName=wg0\n\n[Link]\nMTUBytes=1280\n\n[Network]\nLinkLocalAddressing=ipv6\nAddress=10.9.0.7/24\nAddress=fd25:6c9a:6c19::7/64\nIPv6AcceptRA=false\n[Route]\nGateway=10.9.0.3\nDestination=192.168.2.0/24\n\n", cfgs[15].Contents)
 
 	// Test second config .network file generation.
 	networkCfg = api.SystemNetworkConfig{}
