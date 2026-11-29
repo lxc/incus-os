@@ -156,6 +156,12 @@ func ApplyNetworkConfiguration(ctx context.Context, s *state.State, networkCfg *
 		return err
 	}
 
+	// Look up the local table after the VRF tables while VRFs exist.
+	err = setLocalRulePriority(len(networkCfg.VRFs) > 0)
+	if err != nil {
+		return err
+	}
+
 	// Restart networking after new config files have been generated.
 	err = systemd.RestartUnit(ctx, "systemd-networkd")
 	if err != nil {
@@ -2265,7 +2271,7 @@ func generateNetworkFileContents(ctx context.Context, networkCfg api.SystemNetwo
 	for _, v := range networkCfg.VRFs {
 		ret = append(ret, networkdConfigFile{
 			Name:     fmt.Sprintf("25-%s.network", v.Name),
-			Contents: "[Match]\nName=" + v.Name + "\n\n[Link]\nRequiredForOnline=no\n\n[Network]\nLinkLocalAddressing=no\nConfigureWithoutCarrier=yes\n",
+			Contents: vrfNetworkFileContents(v),
 		})
 	}
 
