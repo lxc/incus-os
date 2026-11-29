@@ -56,6 +56,7 @@ Huawei
 HTTPS
 hugepages
 iKVM
+ICMP
 IMG
 Incus
 IncusOS
@@ -176,7 +177,10 @@ VLAN
 VLANs
 VMware
 VPN
+VRF
+VRFs
 vSphere
+vSwitch
 WireGuard
 WWN
 Xen
@@ -191,3 +195,5 @@ loopback
 namespace
 routable
 uplink
+NIC
+loopbacks
