@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -158,8 +159,20 @@ func ApplyForwardFilters(ctx context.Context, networkCfg *api.SystemNetworkConfi
 		return err
 	}
 
+	for _, rule := range forwardRules(networkCfg) {
+		_, err = subprocess.RunCommandContext(ctx, "nft", append([]string{"add", "rule", "inet", "incus-osd", "forward"}, rule...)...)
+		if err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// forwardRules returns the rules of the forward chain.
+func forwardRules(networkCfg *api.SystemNetworkConfig) [][]string {
 	// Get the list of layer 3 interfaces managed by IncusOS.
-	ifaces := []string{}
+	ifaces := make([]string, 0, len(networkCfg.Interfaces)+len(networkCfg.Bonds)+len(networkCfg.VLANs)+len(networkCfg.Wireguard))
 
 	for _, iface := range networkCfg.Interfaces {
 		ifaces = append(ifaces, "_v"+iface.Name)
@@ -183,13 +196,14 @@ func ApplyForwardFilters(ctx context.Context, networkCfg *api.SystemNetworkConfi
 
 	// Drop any traffic being routed from one IncusOS-managed interface to another.
 	set := "{" + strings.Join(ifaces, ",") + "}"
+	rules := [][]string{{"iifname", set, "oifname", set, "drop"}}
 
-	_, err = subprocess.RunCommandContext(ctx, "nft", "add", "rule", "inet", "incus-osd", "forward", "iifname", set, "oifname", set, "drop")
-	if err != nil {
-		return err
+	// Traffic received in a VRF has the VRF device as its input interface, the member being the slave input interface.
+	if len(networkCfg.VRFs) > 0 {
+		rules = append(rules, []string{"meta", "sdifname", set, "oifname", set, "drop"})
 	}
 
-	return nil
+	return rules
 }
 
 // ApplyInputFilters applies the input firewall rules.
@@ -206,8 +220,26 @@ func ApplyInputFilters(ctx context.Context, networkCfg *api.SystemNetworkConfig)
 		return err
 	}
 
-	// Apply the filters.
-	applyFirewall := func(iface string, firewallRules []api.SystemNetworkFirewallRule) error {
+	rules, err := inputRules(networkCfg)
+	if err != nil {
+		return err
+	}
+
+	for _, rule := range rules {
+		_, err = subprocess.RunCommandContext(ctx, "nft", append([]string{"add", "rule", "inet", "incus-osd", "input"}, rule...)...)
+		if err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// inputRules returns the rules of the input chain for the interfaces with firewall rules.
+func inputRules(networkCfg *api.SystemNetworkConfig) ([][]string, error) {
+	ret := [][]string{}
+
+	applyFirewall := func(iface string, vrf string, firewallRules []api.SystemNetworkFirewallRule) error {
 		// Baseline rules.
 		rules := [][]string{
 			{"ct", "state", "established,related", "accept"},
@@ -254,12 +286,18 @@ func ApplyInputFilters(ctx context.Context, networkCfg *api.SystemNetworkConfig)
 			rules = append(rules, rule)
 		}
 
-		// Apply the interface rules.
-		args := []string{"add", "rule", "inet", "incus-osd", "input", "iifname", iface}
-		for _, rule := range rules {
-			_, err = subprocess.RunCommandContext(ctx, "nft", append(args, rule...)...)
-			if err != nil {
-				return err
+		// Add the interface rules.
+		matches := [][]string{{"iifname", iface}}
+
+		// Traffic to the host received on a VRF member has the VRF device as its input interface,
+		// except for neighbor discovery.
+		if vrf != "" {
+			matches = append(matches, []string{"iifname", vrf, "meta", "sdifname", iface})
+		}
+
+		for _, match := range matches {
+			for _, rule := range rules {
+				ret = append(ret, append(slices.Clone(match), rule...))
 			}
 		}
 
@@ -271,9 +309,9 @@ func ApplyInputFilters(ctx context.Context, networkCfg *api.SystemNetworkConfig)
 			continue
 		}
 
-		err := applyFirewall("_v"+iface.Name, iface.FirewallRules)
+		err := applyFirewall("_v"+iface.Name, iface.VRF, iface.FirewallRules)
 		if err != nil {
-			return err
+			return nil, err
 		}
 	}
 
@@ -282,9 +320,9 @@ func ApplyInputFilters(ctx context.Context, networkCfg *api.SystemNetworkConfig)
 			continue
 		}
 
-		err := applyFirewall("_v"+iface.Name, iface.FirewallRules)
+		err := applyFirewall("_v"+iface.Name, iface.VRF, iface.FirewallRules)
 		if err != nil {
-			return err
+			return nil, err
 		}
 	}
 
@@ -293,9 +331,9 @@ func ApplyInputFilters(ctx context.Context, networkCfg *api.SystemNetworkConfig)
 			continue
 		}
 
-		err := applyFirewall(iface.Name, iface.FirewallRules)
+		err := applyFirewall(iface.Name, iface.VRF, iface.FirewallRules)
 		if err != nil {
-			return err
+			return nil, err
 		}
 	}
 
@@ -304,11 +342,11 @@ func ApplyInputFilters(ctx context.Context, networkCfg *api.SystemNetworkConfig)
 			continue
 		}
 
-		err := applyFirewall(iface.Name, iface.FirewallRules)
+		err := applyFirewall(iface.Name, iface.VRF, iface.FirewallRules)
 		if err != nil {
-			return err
+			return nil, err
 		}
 	}
 
-	return nil
+	return ret, nil
 }
