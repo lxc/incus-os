@@ -53,6 +53,7 @@ type SystemNetworkConfig struct {
 	VLANs      []SystemNetworkVLAN      `json:"vlans,omitempty"      yaml:"vlans,omitempty"`
 	Wireguard  []SystemNetworkWireguard `json:"wireguard,omitempty"  yaml:"wireguard,omitempty"`
 	Loopbacks  []SystemNetworkLoopback  `json:"loopbacks,omitempty"  yaml:"loopbacks,omitempty"`
+	VRFs       []SystemNetworkVRF       `json:"vrfs,omitempty"       yaml:"vrfs,omitempty"`
 }
 
 // SystemNetworkLoopback contains information about a loopback interface, a dummy interface whose
@@ -60,6 +61,37 @@ type SystemNetworkConfig struct {
 type SystemNetworkLoopback struct {
 	Addresses []string `json:"addresses,omitempty" yaml:"addresses,omitempty"`
 	Name      string   `json:"name"                yaml:"name"`
+	VRF       string   `json:"vrf,omitempty"       yaml:"vrf,omitempty"`
+}
+
+// SystemNetworkVRF contains information about a VRF (virtual routing and forwarding) device.
+type SystemNetworkVRF struct {
+	Name string `json:"name" yaml:"name"`
+
+	// Routing table used by the VRF.
+	Table int `json:"table" yaml:"table"`
+
+	// Routes in the table of the VRF that don't belong to a member, such as blackhole routes or route leaks.
+	Routes []SystemNetworkVRFRoute `json:"routes,omitempty" yaml:"routes,omitempty"`
+
+	// Destinations in the VRF that the default VRF routes into the VRF.
+	DefaultVRFRoutes []string `json:"default_vrf_routes,omitempty" yaml:"default_vrf_routes,omitempty"`
+}
+
+// SystemNetworkVRFDefault is the name that VRF routes use for the default VRF.
+const SystemNetworkVRFDefault = "default"
+
+// SystemNetworkVRFRoute contains information about a route in the table of a VRF.
+type SystemNetworkVRFRoute struct {
+	// Destination of the route.
+	To string `json:"to" yaml:"to"`
+
+	// Type of the route: "blackhole", "unreachable" or "prohibit". Can't be used together with VRF.
+	Type string `json:"type,omitempty" yaml:"type,omitempty"`
+
+	// VRF in which the lookup of the destination continues, or "default" for the default VRF. Can't be
+	// used together with Type.
+	VRF string `json:"vrf,omitempty" yaml:"vrf,omitempty"`
 }
 
 // SystemNetworkInterface contains information about a network interface.
@@ -78,6 +110,7 @@ type SystemNetworkInterface struct {
 	Routes            []SystemNetworkRoute        `json:"routes,omitempty"              yaml:"routes,omitempty"`
 	StrictHwaddr      bool                        `json:"strict_hwaddr,omitempty"       yaml:"strict_hwaddr,omitempty"`
 	VLANTags          []int                       `json:"vlan_tags,omitempty"           yaml:"vlan_tags,omitempty"`
+	VRF               string                      `json:"vrf,omitempty"                 yaml:"vrf,omitempty"`
 }
 
 // SystemNetworkBond contains information about a network bond.
@@ -98,6 +131,7 @@ type SystemNetworkBond struct {
 	Roles             []string                    `json:"roles,omitempty"               yaml:"roles,omitempty"`
 	Routes            []SystemNetworkRoute        `json:"routes,omitempty"              yaml:"routes,omitempty"`
 	VLANTags          []int                       `json:"vlan_tags,omitempty"           yaml:"vlan_tags,omitempty"`
+	VRF               string                      `json:"vrf,omitempty"                 yaml:"vrf,omitempty"`
 }
 
 // SystemNetworkBondOptions contains link monitoring and tuning options for a network bond.
@@ -122,6 +156,7 @@ type SystemNetworkVLAN struct {
 	RequiredForOnline string                      `json:"required_for_online,omitempty" yaml:"required_for_online,omitempty"`
 	Roles             []string                    `json:"roles,omitempty"               yaml:"roles,omitempty"`
 	Routes            []SystemNetworkRoute        `json:"routes,omitempty"              yaml:"routes,omitempty"`
+	VRF               string                      `json:"vrf,omitempty"                 yaml:"vrf,omitempty"`
 }
 
 // SystemNetworkBridge contains configuration for the bridge that is automatically created on top of an interface or bond.
@@ -169,6 +204,7 @@ type SystemNetworkWireguard struct {
 	RequiredForOnline string                       `json:"required_for_online,omitempty" yaml:"required_for_online,omitempty"`
 	Roles             []string                     `json:"roles,omitempty"               yaml:"roles,omitempty"`
 	Routes            []SystemNetworkRoute         `json:"routes,omitempty"              yaml:"routes,omitempty"`
+	VRF               string                       `json:"vrf,omitempty"                 yaml:"vrf,omitempty"`
 }
 
 // SystemNetworkWireguardPeer defines wireguard peer.
