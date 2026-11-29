@@ -1266,7 +1266,8 @@ func TestVRFConfig(t *testing.T) {
 	require.NotContains(t, contents["20-_vmgmt.network"], "VRF=")
 	require.Contains(t, contents["22-uplink1.network"], "[Network]\nVRF=cust\n")
 	require.NotContains(t, contents["24-loopback.network"], "VRF=")
-	require.Equal(t, "[Match]\nName=cust-lo\n\n[Link]\nRequiredForOnline=no\n\n[Network]\nLinkLocalAddressing=no\nConfigureWithoutCarrier=yes\nVRF=cust\nAddress=10.255.1.11/32\nAddress=2001:db8:c0::11/128\n", contents["24-cust-lo.network"])
+	require.NotContains(t, contents["24-loopback.network"], "AddPrefixRoute=")
+	require.Equal(t, "[Match]\nName=cust-lo\n\n[Link]\nRequiredForOnline=no\n\n[Network]\nLinkLocalAddressing=no\nConfigureWithoutCarrier=yes\nVRF=cust\n\n[Address]\nAddress=10.255.1.11/32\nAddPrefixRoute=no\n\n[Address]\nAddress=2001:db8:c0::11/128\nAddPrefixRoute=no\n", contents["24-cust-lo.network"])
 	require.Equal(t, "[Match]\nName=cust\n\n[Link]\nRequiredForOnline=no\n\n[Network]\nLinkLocalAddressing=no\nConfigureWithoutCarrier=yes\n", contents["25-cust.network"])
 
 	// A VRF is a separate address space, so a loopback in it can use an address of the default VRF.

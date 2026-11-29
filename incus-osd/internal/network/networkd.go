@@ -2170,7 +2170,16 @@ func generateNetworkFileContents(ctx context.Context, networkCfg api.SystemNetwo
 		}
 
 		for _, address := range loopback.Addresses {
-			_, _ = buf.WriteString("Address=" + address + "\n")
+			if loopback.VRF == "" {
+				_, _ = buf.WriteString("Address=" + address + "\n")
+
+				continue
+			}
+
+			// Don't add prefix routes for host addresses in a VRF: the prefix route and the local
+			// route share the VRF's table, and the kernel then deletes the IPv6 local route when
+			// systemd-networkd re-applies an existing address (such as after a restart).
+			_, _ = buf.WriteString("\n[Address]\nAddress=" + address + "\nAddPrefixRoute=no\n")
 		}
 
 		ret = append(ret, networkdConfigFile{
