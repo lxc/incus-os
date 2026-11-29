@@ -305,7 +305,7 @@ func (s *Server) apiApplications(w http.ResponseWriter, r *http.Request) {
 //	        config:
 //	          type: object
 //	          description: The application configuration
-//	          example: {"lxcfs":{"cpu_shares":false,"load_average":true}}
+//	          example: {"logging":{"debug":false,"verbose":true},"lxcfs":{"cpu_shares":false,"load_average":true}}
 //	responses:
 //	  "200":
 //	    $ref: "#/responses/EmptySyncResponse"
