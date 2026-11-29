@@ -1268,7 +1268,20 @@ func TestVRFConfig(t *testing.T) {
 	require.NotContains(t, contents["24-loopback.network"], "VRF=")
 	require.NotContains(t, contents["24-loopback.network"], "AddPrefixRoute=")
 	require.Equal(t, "[Match]\nName=cust-lo\n\n[Link]\nRequiredForOnline=no\n\n[Network]\nLinkLocalAddressing=no\nConfigureWithoutCarrier=yes\nVRF=cust\n\n[Address]\nAddress=10.255.1.11/32\nAddPrefixRoute=no\n\n[Address]\nAddress=2001:db8:c0::11/128\nAddPrefixRoute=no\n", contents["24-cust-lo.network"])
-	require.Equal(t, "[Match]\nName=cust\n\n[Link]\nRequiredForOnline=no\n\n[Network]\nLinkLocalAddressing=no\nConfigureWithoutCarrier=yes\n", contents["25-cust.network"])
+	require.Equal(t, "[Match]\nName=cust\n\n[Link]\nRequiredForOnline=no\n\n[Network]\nLinkLocalAddressing=no\nConfigureWithoutCarrier=yes\n\n[Route]\nType=unreachable\nDestination=0.0.0.0/0\nTable=100\nMetric=4278198272\n\n[Route]\nType=unreachable\nDestination=::/0\nTable=100\nMetric=4278198272\n", contents["25-cust.network"])
+
+	// Each VRF gets the unreachable routes in its own table.
+	cfg.VRFs = append(cfg.VRFs, api.SystemNetworkVRF{Name: "other", Table: 200})
+	require.NoError(t, ValidateNetworkConfiguration(context.TODO(), &cfg, false))
+
+	networks, err = generateNetworkFileContents(context.TODO(), cfg)
+	require.NoError(t, err)
+
+	for _, network := range networks {
+		if network.Name == "25-other.network" {
+			require.Contains(t, network.Contents, "[Route]\nType=unreachable\nDestination=::/0\nTable=200\nMetric=4278198272\n")
+		}
+	}
 
 	// A VRF is a separate address space, so a loopback in it can use an address of the default VRF.
 	cfg = newCfg()
