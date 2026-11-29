@@ -22,6 +22,7 @@ import (
 	ocapi "github.com/FuturFusion/operations-center/shared/api"
 	"github.com/lxc/incus/v7/shared/subprocess"
 	"github.com/lxc/incus/v7/shared/units"
+	"github.com/vishvananda/netlink"
 
 	"github.com/lxc/incus-os/incus-osd/api"
 	"github.com/lxc/incus-os/incus-osd/internal/nftables"
@@ -250,7 +251,7 @@ func ValidateNetworkConfiguration(ctx context.Context, networkCfg *api.SystemNet
 
 	for _, iface := range networkCfg.Interfaces {
 		if slices.Contains(names, iface.Name) {
-			return errors.New("duplicate interface/bond/vlan/wireguard/loopback name: " + iface.Name)
+			return errors.New("duplicate interface/bond/vlan/wireguard/loopback/vrf name: " + iface.Name)
 		}
 
 		if slices.Contains(macs, iface.Hwaddr) {
@@ -264,7 +265,7 @@ func ValidateNetworkConfiguration(ctx context.Context, networkCfg *api.SystemNet
 
 	for _, bond := range networkCfg.Bonds {
 		if slices.Contains(names, bond.Name) {
-			return errors.New("duplicate interface/bond/vlan/wireguard/loopback name: " + bond.Name)
+			return errors.New("duplicate interface/bond/vlan/wireguard/loopback/vrf name: " + bond.Name)
 		}
 
 		names = append(names, bond.Name)
@@ -302,7 +303,7 @@ func ValidateNetworkConfiguration(ctx context.Context, networkCfg *api.SystemNet
 
 	for _, vlan := range networkCfg.VLANs {
 		if slices.Contains(names, vlan.Name) {
-			return errors.New("duplicate interface/bond/vlan/wireguard/loopback name: " + vlan.Name)
+			return errors.New("duplicate interface/bond/vlan/wireguard/loopback/vrf name: " + vlan.Name)
 		}
 
 		names = append(names, vlan.Name)
@@ -311,7 +312,7 @@ func ValidateNetworkConfiguration(ctx context.Context, networkCfg *api.SystemNet
 
 	for _, wg := range networkCfg.Wireguard {
 		if slices.Contains(names, wg.Name) {
-			return errors.New("duplicate interface/bond/vlan/wireguard/loopback name: " + wg.Name)
+			return errors.New("duplicate interface/bond/vlan/wireguard/loopback/vrf name: " + wg.Name)
 		}
 
 		names = append(names, wg.Name)
@@ -320,11 +321,19 @@ func ValidateNetworkConfiguration(ctx context.Context, networkCfg *api.SystemNet
 
 	for _, loopback := range networkCfg.Loopbacks {
 		if slices.Contains(names, loopback.Name) {
-			return errors.New("duplicate interface/bond/vlan/wireguard/loopback name: " + loopback.Name)
+			return errors.New("duplicate interface/bond/vlan/wireguard/loopback/vrf name: " + loopback.Name)
 		}
 
 		names = append(names, loopback.Name)
 		numIPs += len(loopback.Addresses)
+	}
+
+	for _, vrf := range networkCfg.VRFs {
+		if slices.Contains(names, vrf.Name) {
+			return errors.New("duplicate interface/bond/vlan/wireguard/loopback/vrf name: " + vrf.Name)
+		}
+
+		names = append(names, vrf.Name)
 	}
 
 	if numIPs == 0 {
@@ -356,6 +365,11 @@ func ValidateNetworkConfiguration(ctx context.Context, networkCfg *api.SystemNet
 	}
 
 	err = validateLoopbacks(networkCfg.Loopbacks)
+	if err != nil {
+		return err
+	}
+
+	err = validateVRFs(networkCfg)
 	if err != nil {
 		return err
 	}
@@ -464,10 +478,58 @@ func UpdateNetworkState(ctx context.Context, n *api.SystemNetwork) error {
 		n.State.Interfaces[loopback.Name] = loopbackState
 	}
 
+	// State update for VRFs.
+	vrfDevices := []string{}
+
+	for _, v := range n.Config.VRFs {
+		vState, err := getInterfaceState(ctx, "vrf", v.Name, "", "", nil)
+		if err != nil {
+			return err
+		}
+
+		vrfDevices = append(vrfDevices, v.Name)
+		n.State.Interfaces[v.Name] = vState
+	}
+
+	for _, i := range n.Config.Interfaces {
+		if i.VRF != "" {
+			vrfDevices = append(vrfDevices, i.Name)
+		}
+	}
+
+	for _, b := range n.Config.Bonds {
+		if b.VRF != "" {
+			vrfDevices = append(vrfDevices, b.Name)
+		}
+	}
+
+	for _, v := range n.Config.VLANs {
+		if v.VRF != "" {
+			vrfDevices = append(vrfDevices, v.Name)
+		}
+	}
+
+	for _, wg := range n.Config.Wireguard {
+		if wg.VRF != "" {
+			vrfDevices = append(vrfDevices, wg.Name)
+		}
+	}
+
+	for _, l := range n.Config.Loopbacks {
+		if l.VRF != "" {
+			vrfDevices = append(vrfDevices, l.Name)
+		}
+	}
+
 	// Ensure required roles exist.
 	if !slices.Contains(rolesFound, api.SystemNetworkInterfaceRoleManagement) || !slices.Contains(rolesFound, api.SystemNetworkInterfaceRoleCluster) {
 		for iName, i := range n.State.Interfaces {
 			iState := i
+
+			// Anything in a VRF can't be used for management.
+			if slices.Contains(vrfDevices, iName) {
+				continue
+			}
 
 			if !slices.Contains(rolesFound, api.SystemNetworkInterfaceRoleManagement) && iState.State == "routable" {
 				if iState.Roles == nil {
@@ -619,7 +681,17 @@ func linkDeviceName(mac string) string {
 }
 
 func parseRoutes(ctx context.Context, iface string) ([]api.SystemNetworkRoute, error) {
-	output, err := subprocess.RunCommandContext(ctx, "ip", "route", "show", "dev", resolveBridge(iface))
+	dev := resolveBridge(iface)
+
+	args := []string{"route", "show", "dev", dev}
+
+	// Routes of a VRF member live in the VRF's table.
+	vrf := getDeviceVRF(dev)
+	if vrf != "" {
+		args = []string{"route", "show", "vrf", vrf, "dev", dev}
+	}
+
+	output, err := subprocess.RunCommandContext(ctx, "ip", args...)
 	if err != nil {
 		// If a network device doesn't (yet) exist, return an empty list of routes.
 		// This may happen if the system is starting up and all network devices have
@@ -644,6 +716,26 @@ func parseRoutes(ctx context.Context, iface string) ([]api.SystemNetworkRoute, e
 	}
 
 	return routes, nil
+}
+
+// getDeviceVRF returns the name of the VRF a network device is enslaved to, if any.
+func getDeviceVRF(dev string) string {
+	link, err := netlink.LinkByName(dev)
+	if err != nil || link.Attrs().MasterIndex == 0 {
+		return ""
+	}
+
+	master, err := netlink.LinkByIndex(link.Attrs().MasterIndex)
+	if err != nil {
+		return ""
+	}
+
+	_, isVRF := master.(*netlink.Vrf)
+	if !isVRF {
+		return ""
+	}
+
+	return master.Attrs().Name
 }
 
 // getWireguardState runs various commands to gather wireguard state for a specific wireguard interface.
@@ -944,7 +1036,7 @@ func getInterfaceState(ctx context.Context, ifaceType string, iface string, hwad
 	switch ifaceType {
 	case "interface", "bond_member":
 		underlyingDevice = "_p" + strings.ToLower(strings.ReplaceAll(hwaddr, ":", ""))
-	case "bond", "physical", "loopback":
+	case "bond", "physical", "loopback", "vrf":
 		underlyingDevice = iface
 	case "vlan":
 		if hwaddr == "" {
@@ -1748,15 +1840,35 @@ func generateNetdevFileContents(networkCfg api.SystemNetworkConfig) ([]networkdC
 		})
 	}
 
+	// Create VRFs.
+	for _, v := range networkCfg.VRFs {
+		buf.Reset()
+
+		err := t.Execute(&buf, netdevFileVariables{
+			Type:     "vrf",
+			Name:     v.Name,
+			VRFTable: v.Table,
+		})
+		if err != nil {
+			return nil, err
+		}
+
+		ret = append(ret, networkdConfigFile{
+			Name:     fmt.Sprintf("09-%s.netdev", v.Name),
+			Contents: buf.String(),
+		})
+	}
+
 	// Create wireguard.
 	for i, w := range networkCfg.Wireguard {
 		buf.Reset()
 
-		// Mark the tunnel's own traffic so it can bypass a default route going through it.
+		// Mark the tunnel's own traffic so it can bypass a default route going through it. In a VRF, the
+		// default route is in the table of the VRF, which the tunnel's own traffic doesn't use.
 		firewallMark := 0
 
 		_, defaultRoutes := splitDefaultRoutes(w.Routes)
-		if len(defaultRoutes) > 0 {
+		if len(defaultRoutes) > 0 && w.VRF == "" {
 			firewallMark = wireguardBaseTable + i
 		}
 
@@ -1841,6 +1953,7 @@ func generateNetworkFileContents(ctx context.Context, networkCfg api.SystemNetwo
 			TimeConfig:        networkCfg.Time,
 			Addresses:         i.Addresses,
 			Routes:            i.Routes,
+			VRF:               i.VRF,
 		})
 		if err != nil {
 			return nil, err
@@ -1974,6 +2087,7 @@ func generateNetworkFileContents(ctx context.Context, networkCfg api.SystemNetwo
 			TimeConfig:        networkCfg.Time,
 			Addresses:         b.Addresses,
 			Routes:            b.Routes,
+			VRF:               b.VRF,
 		})
 		if err != nil {
 			return nil, err
@@ -2067,6 +2181,7 @@ func generateNetworkFileContents(ctx context.Context, networkCfg api.SystemNetwo
 			TimeConfig:        networkCfg.Time,
 			Addresses:         v.Addresses,
 			Routes:            v.Routes,
+			VRF:               v.VRF,
 		})
 		if err != nil {
 			return nil, err
@@ -2090,8 +2205,12 @@ func generateNetworkFileContents(ctx context.Context, networkCfg api.SystemNetwo
 
 		buf.Reset()
 
-		// Default routes go to a dedicated table which the tunnel's own traffic skips.
+		// Default routes go to a dedicated table which the tunnel's own traffic skips. In a VRF, all routes
+		// go to the table of the VRF, as the tunnel's own traffic stays in the default VRF.
 		routes, defaultRoutes := splitDefaultRoutes(wg.Routes)
+		if wg.VRF != "" {
+			routes, defaultRoutes = wg.Routes, nil
+		}
 
 		err := commonT.Execute(&buf, networkFileVariables{
 			Type:          "wireguard",
@@ -2102,6 +2221,7 @@ func generateNetworkFileContents(ctx context.Context, networkCfg api.SystemNetwo
 			DefaultRoutes: defaultRoutes,
 			RouteTable:    wireguardBaseTable + i,
 			RulePriority:  wireguardBaseRulePriority + 2*i,
+			VRF:           wg.VRF,
 		})
 		if err != nil {
 			return nil, err
@@ -2118,6 +2238,10 @@ func generateNetworkFileContents(ctx context.Context, networkCfg api.SystemNetwo
 		buf.Reset()
 		_, _ = buf.WriteString("[Match]\nName=" + loopback.Name + "\n\n[Link]\nRequiredForOnline=no\n\n[Network]\nLinkLocalAddressing=no\nConfigureWithoutCarrier=yes\n")
 
+		if loopback.VRF != "" {
+			_, _ = buf.WriteString("VRF=" + loopback.VRF + "\n")
+		}
+
 		for _, address := range loopback.Addresses {
 			_, _ = buf.WriteString("Address=" + address + "\n")
 		}
@@ -2125,6 +2249,14 @@ func generateNetworkFileContents(ctx context.Context, networkCfg api.SystemNetwo
 		ret = append(ret, networkdConfigFile{
 			Name:     "24-" + loopback.Name + ".network",
 			Contents: buf.String(),
+		})
+	}
+
+	// Create a network for each VRF device to bring it up. Addresses for the VRF go on loopbacks in the VRF.
+	for _, v := range networkCfg.VRFs {
+		ret = append(ret, networkdConfigFile{
+			Name:     fmt.Sprintf("25-%s.network", v.Name),
+			Contents: "[Match]\nName=" + v.Name + "\n\n[Link]\nRequiredForOnline=no\n\n[Network]\nLinkLocalAddressing=no\nConfigureWithoutCarrier=yes\n",
 		})
 	}
 
@@ -2337,6 +2469,16 @@ func cleanupStaleDevices(ctx context.Context, oldCfg *api.SystemNetworkConfig, n
 	for _, loopback := range oldCfg.Loopbacks {
 		if !slices.ContainsFunc(newCfg.Loopbacks, func(l api.SystemNetworkLoopback) bool { return l.Name == loopback.Name }) {
 			deleteInterfaces = append(deleteInterfaces, loopback.Name)
+		}
+	}
+
+	// Check for changed/deleted VRFs. Their members get enslaved again when networkd restarts,
+	// but devices not managed by IncusOS (such as Incus routed NICs) are left out of the VRF.
+	for _, oldVRF := range oldCfg.VRFs {
+		if !slices.ContainsFunc(newCfg.VRFs, func(v api.SystemNetworkVRF) bool {
+			return v.Name == oldVRF.Name && v.Table == oldVRF.Table
+		}) {
+			deleteInterfaces = append(deleteInterfaces, oldVRF.Name)
 		}
 	}
 
