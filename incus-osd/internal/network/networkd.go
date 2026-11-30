@@ -363,6 +363,11 @@ func ValidateNetworkConfiguration(ctx context.Context, networkCfg *api.SystemNet
 		return err
 	}
 
+	err = validateVRFRoutes(networkCfg.VRFs)
+	if err != nil {
+		return err
+	}
+
 	err = validateVRFs(networkCfg)
 	if err != nil {
 		return err
@@ -2198,7 +2203,7 @@ func generateNetworkFileContents(ctx context.Context, networkCfg api.SystemNetwo
 	for _, v := range networkCfg.VRFs {
 		ret = append(ret, networkdConfigFile{
 			Name:     fmt.Sprintf("25-%s.network", v.Name),
-			Contents: vrfNetworkFileContents(v),
+			Contents: vrfNetworkFileContents(v, networkCfg.VRFs),
 		})
 	}
 
