@@ -6,11 +6,18 @@ type ApplicationIncusConfigLXCFS struct {
 	LoadAverage bool `json:"load_average" yaml:"load_average"`
 }
 
+// ApplicationIncusConfigLogging represents the logging configuration options for the Incus application.
+type ApplicationIncusConfigLogging struct {
+	Debug   bool `json:"debug"   yaml:"debug"`
+	Verbose bool `json:"verbose" yaml:"verbose"`
+}
+
 // ApplicationIncusConfig represents additional configuration for the Incus application.
 type ApplicationIncusConfig struct {
 	ApplicationConfig
 
-	LXCFS ApplicationIncusConfigLXCFS `json:"lxcfs" yaml:"lxcfs"`
+	Logging ApplicationIncusConfigLogging `json:"logging" yaml:"logging"`
+	LXCFS   ApplicationIncusConfigLXCFS   `json:"lxcfs"   yaml:"lxcfs"`
 }
 
 // ApplicationIncusState represents the state of the Incus application.

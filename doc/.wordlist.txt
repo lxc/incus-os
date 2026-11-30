@@ -121,6 +121,7 @@ PCRs
 PEM
 PK
 PKCS
+PPPoE
 Pre
 preseed
 proxied

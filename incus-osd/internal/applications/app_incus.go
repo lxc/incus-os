@@ -430,26 +430,40 @@ func (a *incus) UpdateConfig(ctx context.Context, req any) error {
 		return err
 	}
 
-	// Write LXCFS_OPTS to /etc/default/incus if needed.
-	if a.state.Applications.Incus.Config.LXCFS.CPUShares || a.state.Applications.Incus.Config.LXCFS.LoadAverage {
-		f, err := os.Create("/etc/default/incus")
-		if err != nil {
-			return err
-		}
+	// Write the daemon options to /etc/default/incus if needed.
+	config := a.state.Applications.Incus.Config
+	lines := []string{}
 
-		defer f.Close()
+	incusArgs := []string{}
 
-		args := []string{}
+	if config.Logging.Debug {
+		incusArgs = append(incusArgs, "--debug")
+	}
 
-		if a.state.Applications.Incus.Config.LXCFS.CPUShares {
-			args = append(args, "--enable-cfs")
-		}
+	if config.Logging.Verbose {
+		incusArgs = append(incusArgs, "--verbose")
+	}
 
-		if a.state.Applications.Incus.Config.LXCFS.LoadAverage {
-			args = append(args, "--enable-loadavg")
-		}
+	if len(incusArgs) > 0 {
+		lines = append(lines, `INCUS_OPTS="`+strings.Join(incusArgs, " ")+`"`)
+	}
 
-		_, err = f.WriteString(`LXCFS_OPTS="` + strings.Join(args, " ") + "\"\n")
+	lxcfsArgs := []string{}
+
+	if config.LXCFS.CPUShares {
+		lxcfsArgs = append(lxcfsArgs, "--enable-cfs")
+	}
+
+	if config.LXCFS.LoadAverage {
+		lxcfsArgs = append(lxcfsArgs, "--enable-loadavg")
+	}
+
+	if len(lxcfsArgs) > 0 {
+		lines = append(lines, `LXCFS_OPTS="`+strings.Join(lxcfsArgs, " ")+`"`)
+	}
+
+	if len(lines) > 0 {
+		err = os.WriteFile("/etc/default/incus", []byte(strings.Join(lines, "\n")+"\n"), 0o644)
 		if err != nil {
 			return err
 		}

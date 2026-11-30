@@ -50,6 +50,10 @@ Configuration fields are defined in the [`ApplicationIncusConfig` struct](https:
 
 On top of the [shared application options](shared-api.md), the following configuration options can be set:
 
+* `logging`: Change the amount of logging done by the Incus daemon. Incus is restarted when changing these options.
+   * `debug`: If `true`, log debug messages on top of the informational ones.
+   * `verbose`: If `true`, log informational messages rather than only warnings and errors.
+
 * `lxcfs`: Change the behavior of LXCFS, which provides containers with a view of the system resources matching their limits. Incus is restarted when changing these options.
    * `cpu_shares`: If `true`, also take the CPU allowance of a container into account when reporting the CPUs available to it.
    * `load_average`: If `true`, report a per-container load average rather than the one of the whole system.

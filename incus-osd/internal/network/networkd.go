@@ -1973,9 +1973,10 @@ func generateNetworkFileContents(ctx context.Context, networkCfg api.SystemNetwo
 
 	// Create network for each Wireguard.
 	for i, wg := range networkCfg.Wireguard {
+		// Default to the IPv6 minimum MTU as it fits within any underlay.
 		configuredMTU := wg.MTU
 		if configuredMTU == 0 {
-			configuredMTU = 1500
+			configuredMTU = 1280
 		} else if configuredMTU > 9000 {
 			configuredMTU = 9000
 		}

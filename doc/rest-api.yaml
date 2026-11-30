@@ -2221,6 +2221,9 @@ paths:
                         config:
                             description: The application configuration
                             example:
+                                logging:
+                                    debug: false
+                                    verbose: true
                                 lxcfs:
                                     cpu_shares: false
                                     load_average: true

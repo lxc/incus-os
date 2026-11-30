@@ -354,6 +354,15 @@ config:
       public_key: "qPYSgwaJe0VZb4M8smTPpd2rfKHz0X0ypq54ZY4ATVQ="
 ```
 
+WireGuard interfaces default to an MTU of 1280, the lowest value supported by IPv6, as it works regardless of the network the tunnel runs over. For better performance, set `mtu` to the highest value supported by the network path to the peers, which depends on its MTU and on whether the peers are reached over IPv4 or IPv6:
+
+| Network MTU            | Peers over IPv4 | Peers over IPv6 |
+| :---                   | :---            | :---            |
+| 1500 (Ethernet)        | 1440            | 1420            |
+| 1492 (PPPoE)           | 1432            | 1412            |
+
+For other networks, subtract 60 from the network MTU when peers are reached over IPv4 and 80 when they are reached over IPv6. If some peers may be reached over either, use the IPv6 value.
+
 A default route (`0.0.0.0/0` or `::/0`) can be set on a WireGuard interface to send all traffic through the tunnel. IncusOS then uses policy routing to keep the tunnel's own traffic to its peers on the regular routes, and more specific routes on other interfaces remain in use.
 
 #### DNS, NTP, Timezone
