@@ -53,6 +53,12 @@ var (
 
 var jobScheduler scheduling.Scheduler
 
+// fallbackListener is the running fallback HTTPS listener and fallbackListenAddress the address it was configured with.
+var (
+	fallbackListener      net.Listener
+	fallbackListenAddress string
+)
+
 func main() {
 	ctx := context.Background()
 
@@ -1169,9 +1175,21 @@ func configureIncusAgent(ctx context.Context, s *state.State) error {
 }
 
 func startFallbackListener(ctx context.Context, s *state.State) error {
-	// Nothing to do if the listener is already running.
+	listenAddress := s.System.FallbackListener.Config.ListenAddress
+	if listenAddress == "" {
+		// If no address is configured, attempt to listen on all interfaces.
+		listenAddress = ":0"
+	}
+
 	if s.System.FallbackListener.State.Active {
-		return nil
+		// Nothing to do if the listener is already running on the configured address.
+		if listenAddress == fallbackListenAddress {
+			return nil
+		}
+
+		// Stop accepting connections on the previous address, leaving established ones alone.
+		_ = fallbackListener.Close()
+		s.System.FallbackListener.State.Active = false
 	}
 
 	// Get the primary application, which may have failed to initialize.
@@ -1186,12 +1204,6 @@ func startFallbackListener(ctx context.Context, s *state.State) error {
 		return err
 	}
 
-	listenAddress := s.System.FallbackListener.Config.ListenAddress
-	if listenAddress == "" {
-		// If no address is configured, attempt to listen on all interfaces.
-		listenAddress = ":0"
-	}
-
 	// Setup a TCP listener on the interface(s).
 	listenConfig := net.ListenConfig{}
 
@@ -1203,14 +1215,18 @@ func startFallbackListener(ctx context.Context, s *state.State) error {
 	// Start the fallback HTTPS server.
 	server, err := rest.NewServer(ctx, util.NewFancyTLSListener(tcpListener, *serverCert), s, &jobScheduler)
 	if err != nil {
+		_ = tcpListener.Close()
+
 		return err
 	}
 
+	fallbackListener = tcpListener
+	fallbackListenAddress = listenAddress
 	s.System.FallbackListener.State.Active = true
 
 	slog.InfoContext(ctx, "Fallback HTTPS listener started on "+tcpListener.Addr().String())
 
-	// Listen until reboot.
+	// Listen until reboot or a change of address.
 	go func() {
 		_ = server.Serve()
 	}()

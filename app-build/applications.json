@@ -77,6 +77,10 @@
         "build_targets": [],
         "install_targets": [
             [
+                "bnx2x",
+                "usr/lib/firmware/"
+            ],
+            [
                 "intel/ice/ddp",
                 "usr/lib/firmware/intel/ice/"
             ],
@@ -95,6 +99,7 @@
         ],
         "license_files": [
             "WHENCE",
+            "LICENSES/LICENCE.bnx2x",
             "LICENSES/LICENSE.ice",
             "LICENSES/LICENSE.ice_enhanced",
             "LICENSES/LICENSE.qed",
@@ -103,6 +108,7 @@
             "LICENSES/LICENCE.rtlwifi_firmware.txt"
         ],
         "clean_targets": [
+            "usr/lib/firmware/bnx2x",
             "usr/lib/firmware/intel/ice",
             "usr/lib/firmware/qed",
             "usr/lib/firmware/ql2*_fw.bin",

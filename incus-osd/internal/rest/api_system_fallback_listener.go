@@ -130,10 +130,11 @@ func (s *Server) apiSystemFallbackListener(w http.ResponseWriter, r *http.Reques
 			}
 		}
 
-		s.state.System.FallbackListener = *fallbackListenerStruct
+		// Only the configuration can be changed.
+		s.state.System.FallbackListener.Config = fallbackListenerStruct.Config
 
-		// Start the listener right away when configured to be persistent.
-		if fallbackListenerStruct.Config.Persistent {
+		// Start the listener right away when persistent and apply address changes when running.
+		if fallbackListenerStruct.Config.Persistent || s.state.System.FallbackListener.State.Active {
 			s.state.RequestFallbackListener()
 		}
 
