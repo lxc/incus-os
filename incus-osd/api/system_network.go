@@ -17,6 +17,9 @@ const (
 
 	// SystemNetworkInterfaceRoleStorage represents the "storage" role.
 	SystemNetworkInterfaceRoleStorage = "storage"
+
+	// SystemNetworkInterfaceRoleUnderlay represents the "underlay" role, for the network that carries VXLAN traffic.
+	SystemNetworkInterfaceRoleUnderlay = "underlay"
 )
 
 // SystemNetwork defines a struct to hold the three types of supported network configuration.
@@ -54,6 +57,44 @@ type SystemNetworkConfig struct {
 	Wireguard  []SystemNetworkWireguard `json:"wireguard,omitempty"  yaml:"wireguard,omitempty"`
 	Loopbacks  []SystemNetworkLoopback  `json:"loopbacks,omitempty"  yaml:"loopbacks,omitempty"`
 	VRFs       []SystemNetworkVRF       `json:"vrfs,omitempty"       yaml:"vrfs,omitempty"`
+	VTEP       *SystemNetworkVTEP       `json:"vtep,omitempty"       yaml:"vtep,omitempty"`
+	VXLANs     []SystemNetworkVXLAN     `json:"vxlans,omitempty"     yaml:"vxlans,omitempty"`
+}
+
+// SystemNetworkVTEP contains the local VXLAN tunnel endpoint (VTEP): one VLAN-aware bridge with a single VXLAN
+// device that carries all VXLANs, each as a VLAN mapped to its VNI.
+type SystemNetworkVTEP struct {
+	// Name of the VLAN-aware bridge that instances attach to, with the VLAN of their VXLAN.
+	Bridge string `json:"bridge" yaml:"bridge"`
+
+	// Addresses or subnets allowed to send VXLAN traffic, for VXLANs without their own.
+	FirewallSources []string `json:"firewall_sources,omitempty" yaml:"firewall_sources,omitempty"`
+
+	// Local VTEP address, one of the host's static addresses.
+	Local string `json:"local" yaml:"local"`
+
+	// MTU of the bridge and its VXLAN device.
+	MTU int `json:"mtu,omitempty" yaml:"mtu,omitempty"`
+
+	// UDP port, 4789 if not set.
+	Port int `json:"port,omitempty" yaml:"port,omitempty"`
+}
+
+// SystemNetworkVXLAN contains a VXLAN: a VLAN of the VTEP's bridge mapped to a VNI, whose forwarding entries are
+// managed by a routing daemon, such as BIRD with BGP EVPN.
+type SystemNetworkVXLAN struct {
+	// Addresses or subnets allowed to send VXLAN traffic with this VNI. When the host has underlay interfaces, the
+	// VXLAN only accepts traffic from them. Defaults to the ones of the VTEP.
+	FirewallSources []string `json:"firewall_sources,omitempty" yaml:"firewall_sources,omitempty"`
+
+	Name string `json:"name" yaml:"name"`
+
+	// VLAN of the VXLAN on the VTEP's bridge. Instances attach to that bridge with this VLAN, so it must be the same
+	// on all hosts they move between.
+	VLAN int `json:"vlan" yaml:"vlan"`
+
+	// VXLAN network identifier.
+	VNI int `json:"vni" yaml:"vni"`
 }
 
 // SystemNetworkLoopback contains information about a loopback interface, a dummy interface whose
@@ -409,4 +450,37 @@ type SystemNetworkWireguardPeerState struct {
 	PersistentKeepalive string                      `json:"persistent_keepalive,omitempty" yaml:"persistent_keepalive,omitempty"`
 	PublicKey           string                      `json:"public_key"                     yaml:"public_key"`
 	Stats               SystemNetworkInterfaceStats `json:"stats"                          yaml:"stats"`
+}
+
+// VXLANBridge returns the VTEP's bridge when there are VXLANs, or an empty string.
+func (c *SystemNetworkConfig) VXLANBridge() string {
+	if c.VTEP == nil || len(c.VXLANs) == 0 {
+		return ""
+	}
+
+	return c.VTEP.Bridge
+}
+
+// VXLANPort returns the UDP port of the VTEP.
+func (c *SystemNetworkConfig) VXLANPort() int {
+	if c.VTEP == nil || c.VTEP.Port == 0 {
+		return 4789
+	}
+
+	return c.VTEP.Port
+}
+
+// EffectiveVXLANs returns the VXLANs with the firewall sources of the VTEP for those without their own.
+func (c *SystemNetworkConfig) EffectiveVXLANs() []SystemNetworkVXLAN {
+	ret := make([]SystemNetworkVXLAN, 0, len(c.VXLANs))
+
+	for _, vxlan := range c.VXLANs {
+		if c.VTEP != nil && len(vxlan.FirewallSources) == 0 {
+			vxlan.FirewallSources = c.VTEP.FirewallSources
+		}
+
+		ret = append(ret, vxlan)
+	}
+
+	return ret
 }
