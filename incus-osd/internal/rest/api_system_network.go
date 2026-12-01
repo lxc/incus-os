@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lxc/incus-os/incus-osd/api"
+	"github.com/lxc/incus-os/incus-osd/internal/applications"
 	"github.com/lxc/incus-os/incus-osd/internal/network"
 	"github.com/lxc/incus-os/incus-osd/internal/nftables"
 	"github.com/lxc/incus-os/incus-osd/internal/providers"
@@ -233,6 +234,14 @@ func (s *Server) apiSystemNetwork(w http.ResponseWriter, r *http.Request) {
 			applyTimeout = confirmationTimeout
 		}
 
+		// Parts of the BIRD configuration may be generated from the network configuration.
+		err = applications.ValidateBirdNetwork(r.Context(), s.state, newConfig.Config)
+		if err != nil {
+			_ = response.BadRequest(err).Render(w)
+
+			return
+		}
+
 		slog.InfoContext(r.Context(), "Applying new network configuration")
 
 		err = applyNetworkConfiguration(r.Context(), s.state, newConfig.Config, applyTimeout)
@@ -264,6 +273,12 @@ func applyNetworkConfiguration(ctx context.Context, s *state.State, networkCfg *
 	err = network.ApplyNetworkConfiguration(ctx, s, networkCfg, timeout, false, providers.Notify, false)
 	if err != nil {
 		return err
+	}
+
+	// Generate the parts of the BIRD configuration that depend on the network configuration again.
+	err = applications.RefreshBird(ctx, s)
+	if err != nil {
+		slog.WarnContext(ctx, "Failed to update the generated BIRD configuration: "+err.Error())
 	}
 
 	return s.Save()

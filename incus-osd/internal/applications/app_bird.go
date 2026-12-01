@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"regexp"
 	"strings"
@@ -100,12 +101,12 @@ func (*bird) Name() string {
 
 // Restart restarts the daemon.
 func (b *bird) Restart(ctx context.Context) error {
-	err := b.writeConfig()
+	cfg, err := b.writeConfig(ctx)
 	if err != nil {
 		return err
 	}
 
-	if b.state.Applications.Bird.Config.Config == "" {
+	if cfg == "" {
 		return nil
 	}
 
@@ -124,7 +125,7 @@ func (b *bird) RestoreBackup(archive io.Reader) error {
 		return err
 	}
 
-	b.state.Applications.Bird.Config.Config = string(contents)
+	b.state.Applications.Bird.Config.Config = birdRawConfig(birdGenerators, string(contents))
 
 	return nil
 }
@@ -148,7 +149,7 @@ func (b *bird) SetFriendlyVersion(ctx context.Context) error {
 
 // Start writes the configuration, opens the firewall and starts the daemon.
 func (b *bird) Start(ctx context.Context) error {
-	err := b.writeConfig()
+	cfg, err := b.writeConfig(ctx)
 	if err != nil {
 		return err
 	}
@@ -161,7 +162,7 @@ func (b *bird) Start(ctx context.Context) error {
 		}
 	}
 
-	if b.state.Applications.Bird.Config.Config == "" {
+	if cfg == "" {
 		return nil
 	}
 
@@ -189,9 +190,13 @@ func (b *bird) Update(ctx context.Context) error {
 		return b.Restart(ctx)
 	}
 
-	err = b.writeConfig()
+	cfg, err := b.writeConfig(ctx)
 	if err != nil {
 		return err
+	}
+
+	if cfg == "" {
+		return b.Stop(ctx)
 	}
 
 	_, err = subprocess.RunCommandContext(ctx, "birdc", "-s", birdSocketPath, "configure")
@@ -242,14 +247,24 @@ func fileSHA256(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// UpdateConfig validates and applies a new bird.conf.
+// UpdateConfig validates and applies a new bird application configuration.
 func (b *bird) UpdateConfig(ctx context.Context, req any) error {
 	newState, ok := req.(*api.ApplicationBird)
 	if !ok {
 		return fmt.Errorf("request type \"%T\" isn't expected ApplicationBird", req)
 	}
 
-	newConfig := newState.Config.Config
+	netCfg := b.state.System.Network.Config
+
+	err := checkBirdGenerated(ctx, birdGenerators, netCfg, &newState.Config)
+	if err != nil {
+		return err
+	}
+
+	newConfig, err := birdConfigFor(ctx, birdGenerators, netCfg, &newState.Config)
+	if err != nil {
+		return err
+	}
 
 	if newConfig != "" {
 		err := validateBirdConfig(ctx, newConfig)
@@ -260,12 +275,27 @@ func (b *bird) UpdateConfig(ctx context.Context, req any) error {
 
 	b.state.Applications.Bird.Config = newState.Config
 
-	err := b.writeConfig()
+	return b.apply(ctx, newConfig)
+}
+
+// WipeLocalData removes the on-disk configuration.
+func (*bird) WipeLocalData(_ context.Context) error {
+	err := os.RemoveAll(birdConfigDir)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+
+	return nil
+}
+
+// apply writes a full configuration and starts, reconfigures or stops BIRD to match.
+func (b *bird) apply(ctx context.Context, cfg string) error {
+	err := writeBirdConfig(cfg)
 	if err != nil {
 		return err
 	}
 
-	if newConfig == "" {
+	if cfg == "" {
 		return b.Stop(ctx)
 	}
 
@@ -281,20 +311,25 @@ func (b *bird) UpdateConfig(ctx context.Context, req any) error {
 	return nil
 }
 
-// WipeLocalData removes the on-disk configuration.
-func (*bird) WipeLocalData(_ context.Context) error {
-	err := os.RemoveAll(birdConfigDir)
-	if err != nil && !os.IsNotExist(err) {
-		return err
+// writeConfig writes the configuration from the state to disk, or removes it, and returns it. It is for start,
+// restart and update: settings that no longer pass their check, or a generator that fails, only give a warning,
+// so that BIRD still runs the raw configuration.
+func (b *bird) writeConfig(ctx context.Context) (string, error) {
+	netCfg := b.state.System.Network.Config
+	appCfg := &b.state.Applications.Bird.Config
+
+	err := checkBirdGenerated(ctx, birdGenerators, netCfg, appCfg)
+	if err != nil {
+		slog.WarnContext(ctx, "The bird application's settings don't pass their check", "err", err)
 	}
 
-	return nil
+	cfg := birdConfigLenient(ctx, birdGenerators, netCfg, appCfg)
+
+	return cfg, writeBirdConfig(cfg)
 }
 
-// writeConfig writes the configuration from the state to disk, or removes it.
-func (b *bird) writeConfig() error {
-	cfg := b.state.Applications.Bird.Config.Config
-
+// writeBirdConfig writes a full configuration to disk, or removes it.
+func writeBirdConfig(cfg string) error {
 	if cfg == "" {
 		err := os.Remove(birdConfigPath)
 		if err != nil && !os.IsNotExist(err) {
