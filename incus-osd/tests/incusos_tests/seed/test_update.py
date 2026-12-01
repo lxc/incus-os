@@ -4,7 +4,7 @@ def TestSeedUpdate(install_image):
     test_name = "seed-update"
     test_seed = {
         "install.json": "{}",
-        "update.json": """{"auto_reboot":true,"channel":"testing","check_frequency":"1h","maintenance_windows":[{"start_hour":6,"start_minute":15,"end_hour":16,"end_minute":30}]}"""
+        "update.json": """{"auto_reboot":true,"channel":"testing","check_frequency":"1h","maintenance_windows":[{"start_hour":6,"start_minute":15,"end_hour":16,"end_minute":30}],"skip_startup_check":true}"""
     }
 
     test_image, os_name, os_version, client_cert_name = util._prepare_test_image(install_image, test_seed)
@@ -40,3 +40,7 @@ def TestSeedUpdate(install_image):
 
         if result["metadata"]["config"]["maintenance_windows"][0]["end_minute"] != 30:
             raise IncusOSException("expected end_minute to be 30")
+
+        # The first boot still checked for updates as it had to install the application.
+        if not result["metadata"]["config"]["skip_startup_check"]:
+            raise IncusOSException("expected skip_startup_check to be true")
