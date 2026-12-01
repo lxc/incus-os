@@ -251,7 +251,7 @@
         ]
     },
     "opentofu": {
-        "version": "v1.13.10",
+        "version": "v1.13.11",
         "repo": "https://github.com/opentofu/opentofu.git",
         "build_targets": [
             [
