@@ -802,9 +802,9 @@ func startup(ctx context.Context, s *state.State) error { //nolint:revive
 		}
 	}
 
-	// Honor a system's update check frequency being set to "never", unless no primary application is
-	// installed.
-	skipInitialUpdateCheck := s.System.Update.Config.CheckFrequency == "never"
+	// Honor a system's update check frequency being set to "never" or its startup check being skipped,
+	// unless no primary application is installed.
+	skipInitialUpdateCheck := s.System.Update.Config.CheckFrequency == "never" || s.System.Update.Config.SkipStartupCheck
 
 	_, err = applications.GetPrimary(ctx, s, false)
 	if err != nil {
@@ -813,7 +813,7 @@ func startup(ctx context.Context, s *state.State) error { //nolint:revive
 		}
 
 		if skipInitialUpdateCheck {
-			slog.InfoContext(ctx, "No primary application found, forcing an initial update check even though 'CheckFrequency=never'")
+			slog.InfoContext(ctx, "No primary application found, forcing an initial update check even though it is configured to be skipped")
 		}
 
 		skipInitialUpdateCheck = false
