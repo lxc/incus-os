@@ -144,6 +144,12 @@ func ApplyNetworkConfiguration(ctx context.Context, s *state.State, networkCfg *
 		return err
 	}
 
+	// Keep VXLAN traffic on the underlay.
+	err = nftables.ApplyVXLANFilters(ctx, networkCfg)
+	if err != nil {
+		return err
+	}
+
 	// Apply the forwarding firewall rules.
 	err = nftables.ApplyForwardFilters(ctx, networkCfg)
 	if err != nil {
@@ -257,7 +263,7 @@ func ValidateNetworkConfiguration(ctx context.Context, networkCfg *api.SystemNet
 
 	for _, iface := range networkCfg.Interfaces {
 		if slices.Contains(names, iface.Name) {
-			return errors.New("duplicate interface/bond/vlan/wireguard/loopback/vrf name: " + iface.Name)
+			return errors.New("duplicate interface/bond/vlan/wireguard/loopback/vrf/vxlan name: " + iface.Name)
 		}
 
 		if slices.Contains(macs, iface.Hwaddr) {
@@ -271,7 +277,7 @@ func ValidateNetworkConfiguration(ctx context.Context, networkCfg *api.SystemNet
 
 	for _, bond := range networkCfg.Bonds {
 		if slices.Contains(names, bond.Name) {
-			return errors.New("duplicate interface/bond/vlan/wireguard/loopback/vrf name: " + bond.Name)
+			return errors.New("duplicate interface/bond/vlan/wireguard/loopback/vrf/vxlan name: " + bond.Name)
 		}
 
 		names = append(names, bond.Name)
@@ -309,7 +315,7 @@ func ValidateNetworkConfiguration(ctx context.Context, networkCfg *api.SystemNet
 
 	for _, vlan := range networkCfg.VLANs {
 		if slices.Contains(names, vlan.Name) {
-			return errors.New("duplicate interface/bond/vlan/wireguard/loopback/vrf name: " + vlan.Name)
+			return errors.New("duplicate interface/bond/vlan/wireguard/loopback/vrf/vxlan name: " + vlan.Name)
 		}
 
 		names = append(names, vlan.Name)
@@ -318,7 +324,7 @@ func ValidateNetworkConfiguration(ctx context.Context, networkCfg *api.SystemNet
 
 	for _, wg := range networkCfg.Wireguard {
 		if slices.Contains(names, wg.Name) {
-			return errors.New("duplicate interface/bond/vlan/wireguard/loopback/vrf name: " + wg.Name)
+			return errors.New("duplicate interface/bond/vlan/wireguard/loopback/vrf/vxlan name: " + wg.Name)
 		}
 
 		names = append(names, wg.Name)
@@ -327,7 +333,7 @@ func ValidateNetworkConfiguration(ctx context.Context, networkCfg *api.SystemNet
 
 	for _, loopback := range networkCfg.Loopbacks {
 		if slices.Contains(names, loopback.Name) {
-			return errors.New("duplicate interface/bond/vlan/wireguard/loopback/vrf name: " + loopback.Name)
+			return errors.New("duplicate interface/bond/vlan/wireguard/loopback/vrf/vxlan name: " + loopback.Name)
 		}
 
 		names = append(names, loopback.Name)
@@ -336,10 +342,23 @@ func ValidateNetworkConfiguration(ctx context.Context, networkCfg *api.SystemNet
 
 	for _, vrf := range networkCfg.VRFs {
 		if slices.Contains(names, vrf.Name) {
-			return errors.New("duplicate interface/bond/vlan/wireguard/loopback/vrf name: " + vrf.Name)
+			return errors.New("duplicate interface/bond/vlan/wireguard/loopback/vrf/vxlan name: " + vrf.Name)
 		}
 
 		names = append(names, vrf.Name)
+	}
+
+	for _, vxlan := range networkCfg.VXLANs {
+		if slices.Contains(names, vxlan.Name) {
+			return errors.New("duplicate interface/bond/vlan/wireguard/loopback/vrf/vxlan name: " + vxlan.Name)
+		}
+
+		names = append(names, vxlan.Name)
+	}
+
+	vxlanBridge := networkCfg.VXLANBridge()
+	if vxlanBridge != "" && slices.Contains(names, vxlanBridge) {
+		return errors.New("duplicate interface/bond/vlan/wireguard/loopback/vrf/vxlan name: " + vxlanBridge)
 	}
 
 	if numIPs == 0 {
@@ -381,6 +400,11 @@ func ValidateNetworkConfiguration(ctx context.Context, networkCfg *api.SystemNet
 	}
 
 	err = validateVRFs(networkCfg)
+	if err != nil {
+		return err
+	}
+
+	err = validateVXLANs(networkCfg)
 	if err != nil {
 		return err
 	}
@@ -500,6 +524,19 @@ func UpdateNetworkState(ctx context.Context, n *api.SystemNetwork) error {
 
 		vrfDevices = append(vrfDevices, v.Name)
 		n.State.Interfaces[v.Name] = vState
+	}
+
+	// State update for the VXLAN bridge, which has no addresses and can't be used for management either.
+	if n.Config.VXLANBridge() != "" {
+		name := n.Config.VXLANBridge()
+
+		vState, err := getInterfaceState(ctx, "vxlan", name, "", "", nil)
+		if err != nil {
+			return err
+		}
+
+		vrfDevices = append(vrfDevices, name)
+		n.State.Interfaces[name] = vState
 	}
 
 	for _, i := range n.Config.Interfaces {
@@ -1047,7 +1084,7 @@ func getInterfaceState(ctx context.Context, ifaceType string, iface string, hwad
 	switch ifaceType {
 	case "interface", "bond_member":
 		underlyingDevice = "_p" + strings.ToLower(strings.ReplaceAll(hwaddr, ":", ""))
-	case "bond", "physical", "loopback", "vrf":
+	case "bond", "physical", "loopback", "vrf", "vxlan":
 		underlyingDevice = iface
 	case "vlan":
 		if hwaddr == "" {
@@ -1122,6 +1159,12 @@ func getInterfaceState(ctx context.Context, ifaceType string, iface string, hwad
 func resolveBridge(iface string) string {
 	_, err := os.ReadDir("/sys/class/net/" + iface + "/brif")
 	if err != nil && errors.Is(err, os.ErrNotExist) {
+		return iface
+	}
+
+	// VXLAN bridges have no host-side veth.
+	_, err = os.Stat("/sys/class/net/" + vxlanDeviceName(iface))
+	if err == nil {
 		return iface
 	}
 
@@ -1870,6 +1913,47 @@ func generateNetdevFileContents(networkCfg api.SystemNetworkConfig) ([]networkdC
 		})
 	}
 
+	// One VLAN-aware bridge with a single VXLAN device carries all VXLANs. The routing daemon sets the VLANs of
+	// the VXLAN port and their VNIs.
+	if networkCfg.VXLANBridge() != "" {
+		vtep := networkCfg.VTEP
+
+		buf.Reset()
+
+		err := t.Execute(&buf, netdevFileVariables{
+			Type:          "bridge",
+			Name:          vtep.Bridge,
+			MTU:           vtep.MTU,
+			NoDefaultPVID: true,
+		})
+		if err != nil {
+			return nil, err
+		}
+
+		ret = append(ret, networkdConfigFile{
+			Name:     fmt.Sprintf("12-%s.netdev", vtep.Bridge),
+			Contents: buf.String(),
+		})
+
+		buf.Reset()
+
+		err = t.Execute(&buf, netdevFileVariables{
+			Type:       "vxlan",
+			Name:       vxlanDeviceName(vtep.Bridge),
+			MTU:        vtep.MTU,
+			VXLANLocal: vtep.Local,
+			VXLANPort:  networkCfg.VXLANPort(),
+		})
+		if err != nil {
+			return nil, err
+		}
+
+		ret = append(ret, networkdConfigFile{
+			Name:     fmt.Sprintf("12-%s.netdev", vxlanDeviceName(vtep.Bridge)),
+			Contents: buf.String(),
+		})
+	}
+
 	// Create wireguard.
 	for i, w := range networkCfg.Wireguard {
 		buf.Reset()
@@ -2280,11 +2364,38 @@ func generateNetworkFileContents(ctx context.Context, networkCfg api.SystemNetwo
 		})
 	}
 
+	// Create network for the VXLAN bridge and its VXLAN port, which maps its VLANs to VNIs (VLANTunnel). Learning
+	// on the port moves the MAC of a migrated instance off its old port.
+	if networkCfg.VXLANBridge() != "" {
+		bridge := networkCfg.VXLANBridge()
+
+		buf.Reset()
+		_, _ = buf.WriteString("[Match]\nName=" + bridge + "\n\n[Link]\nRequiredForOnline=no\n\n[Network]\nLinkLocalAddressing=no\nConfigureWithoutCarrier=yes\n")
+
+		ret = append(ret, networkdConfigFile{
+			Name:     fmt.Sprintf("26-%s.network", bridge),
+			Contents: buf.String(),
+		})
+
+		buf.Reset()
+		_, _ = buf.WriteString("[Match]\nName=" + vxlanDeviceName(bridge) + "\n\n[Link]\nRequiredForOnline=no\n\n[Network]\nBridge=" + bridge + "\nLinkLocalAddressing=no\nConfigureWithoutCarrier=yes\n\n[Bridge]\nLearning=yes\nVLANTunnel=yes\n")
+
+		ret = append(ret, networkdConfigFile{
+			Name:     fmt.Sprintf("26-%s.network", vxlanDeviceName(bridge)),
+			Contents: buf.String(),
+		})
+	}
+
 	return ret, nil
 }
 
 // wireguardBaseTable is the routing table and firewall mark of the first WireGuard interface.
 const wireguardBaseTable = 51820
+
+// vxlanDeviceName returns the name of the VXLAN device attached to the VXLAN bridge.
+func vxlanDeviceName(name string) string {
+	return "_x" + name
+}
 
 // wireguardBaseRulePriority is the priority of the first WireGuard routing policy rule, ahead of the main table.
 const wireguardBaseRulePriority = 30000
@@ -2499,6 +2610,19 @@ func cleanupStaleDevices(ctx context.Context, oldCfg *api.SystemNetworkConfig, n
 			return v.Name == oldVRF.Name && v.Table == oldVRF.Table
 		}) {
 			deleteInterfaces = append(deleteInterfaces, oldVRF.Name)
+		}
+	}
+
+	// Check for a changed/deleted VXLAN bridge. networkd can't change the address or port of an existing VXLAN
+	// device, while the bridge is kept so that attached instances stay connected.
+	oldBridge := oldCfg.VXLANBridge()
+	newBridge := newCfg.VXLANBridge()
+
+	if oldBridge != "" {
+		if newBridge != oldBridge {
+			deleteInterfaces = append(deleteInterfaces, vxlanDeviceName(oldBridge), oldBridge)
+		} else if newCfg.VTEP.Local != oldCfg.VTEP.Local || newCfg.VXLANPort() != oldCfg.VXLANPort() {
+			deleteInterfaces = append(deleteInterfaces, vxlanDeviceName(oldBridge))
 		}
 	}
 

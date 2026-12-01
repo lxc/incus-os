@@ -29,6 +29,12 @@ type netdevFileVariables struct {
 	WGFirewallMark int
 	WGPeers        []api.SystemNetworkWireguardPeer
 	VRFTable       int
+	MTU            int
+	NoVLANFilter   bool
+	NoDefaultPVID  bool
+	VXLANLocal     string
+	VXLANPort      int
+	VXLANVNI       int
 }
 
 type networkFileVariables struct {

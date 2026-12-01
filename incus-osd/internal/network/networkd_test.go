@@ -446,7 +446,7 @@ func TestBadNetworkConfig(t *testing.T) {
 		require.NoError(t, err)
 
 		err = ValidateNetworkConfiguration(context.TODO(), &cfg, false)
-		require.EqualError(t, err, "duplicate interface/bond/vlan/wireguard/loopback/vrf name: iface")
+		require.EqualError(t, err, "duplicate interface/bond/vlan/wireguard/loopback/vrf/vxlan name: iface")
 	}
 
 	{
@@ -1358,7 +1358,7 @@ func TestLoopbackValidation(t *testing.T) {
 		Loopbacks:  []api.SystemNetworkLoopback{{Name: "uplink", Addresses: []string{"10.255.0.1/32"}}},
 	}
 
-	require.EqualError(t, ValidateNetworkConfiguration(context.TODO(), &cfg, false), "duplicate interface/bond/vlan/wireguard/loopback/vrf name: uplink")
+	require.EqualError(t, ValidateNetworkConfiguration(context.TODO(), &cfg, false), "duplicate interface/bond/vlan/wireguard/loopback/vrf/vxlan name: uplink")
 
 	// An address can only be on one loopback.
 	cfg = api.SystemNetworkConfig{
@@ -1507,7 +1507,7 @@ func TestVRFConfig(t *testing.T) {
 
 	cfg = newCfg()
 	cfg.VRFs[0].Name = "uplink0"
-	require.EqualError(t, ValidateNetworkConfiguration(context.TODO(), &cfg, false), "duplicate interface/bond/vlan/wireguard/loopback/vrf name: uplink0")
+	require.EqualError(t, ValidateNetworkConfiguration(context.TODO(), &cfg, false), "duplicate interface/bond/vlan/wireguard/loopback/vrf/vxlan name: uplink0")
 
 	cfg = newCfg()
 	cfg.Loopbacks = append(cfg.Loopbacks, api.SystemNetworkLoopback{Name: "cust-lo2", Addresses: []string{"10.255.1.11/32"}, VRF: "cust"})
@@ -1612,4 +1612,155 @@ func TestVRFMembers(t *testing.T) {
 	cfg = newCfg()
 	cfg.Wireguard[0].Roles = []string{"cluster"}
 	require.EqualError(t, ValidateNetworkConfiguration(context.TODO(), &cfg, false), "wireguard 'wg0' with role 'cluster' cannot be in a vrf")
+}
+
+func TestVXLANConfig(t *testing.T) {
+	t.Parallel()
+
+	newCfg := func() api.SystemNetworkConfig {
+		return api.SystemNetworkConfig{
+			Interfaces: []api.SystemNetworkInterface{
+				{Name: "mgmt", Hwaddr: "AA:BB:CC:DD:EE:01", Addresses: []string{"10.0.0.10/24"}, Roles: []string{"management", "cluster"}},
+				{Name: "uplink0", Hwaddr: "AA:BB:CC:DD:EE:02", Addresses: []string{"10.1.1.1/31"}, VRF: "cust"},
+			},
+			Loopbacks: []api.SystemNetworkLoopback{
+				{Name: "lo0", Addresses: []string{"10.255.0.11/32"}},
+				{Name: "cust-lo", Addresses: []string{"10.255.1.11/32"}, VRF: "cust"},
+			},
+			VRFs: []api.SystemNetworkVRF{{Name: "cust", Table: 100}},
+			VTEP: &api.SystemNetworkVTEP{Bridge: "evpn", Local: "10.255.0.11", MTU: 1450, FirewallSources: []string{"10.255.0.0/24"}},
+			VXLANs: []api.SystemNetworkVXLAN{
+				{Name: "blue", VNI: 10100, VLAN: 100},
+				{Name: "red", VNI: 20200, VLAN: 200, FirewallSources: []string{"10.255.0.12"}},
+			},
+		}
+	}
+
+	cfg := newCfg()
+	require.NoError(t, ValidateNetworkConfiguration(context.TODO(), &cfg, false))
+	require.Equal(t, "evpn", cfg.VXLANBridge())
+	require.Equal(t, 4789, cfg.VXLANPort())
+
+	// Only VXLANs without their own firewall sources take the VTEP's.
+	vxlans := cfg.EffectiveVXLANs()
+	require.Equal(t, []string{"10.255.0.0/24"}, vxlans[0].FirewallSources)
+	require.Equal(t, []string{"10.255.0.12"}, vxlans[1].FirewallSources)
+	require.Empty(t, cfg.VXLANs[0].FirewallSources)
+
+	netdevs, err := generateNetdevFileContents(cfg)
+	require.NoError(t, err)
+
+	contents := map[string]string{}
+	for _, netdev := range netdevs {
+		contents[netdev.Name] = netdev.Contents
+	}
+
+	// One VLAN-aware bridge without a default PVID and one VXLAN device without a fixed VNI, none per VXLAN.
+	require.Equal(t, "[NetDev]\nName=evpn\nKind=bridge\nMTUBytes=1450\n\n[Bridge]\nVLANFiltering=true\nDefaultPVID=none\n", contents["12-evpn.netdev"])
+	require.Equal(t, "[NetDev]\nName=_xevpn\nKind=vxlan\nMTUBytes=1450\n\n[VXLAN]\nLocal=10.255.0.11\nDestinationPort=4789\nExternal=yes\nIndependent=yes\nMacLearning=no\n", contents["12-_xevpn.netdev"])
+	require.NotContains(t, contents, "12-blue.netdev")
+	require.NotContains(t, contents, "12-_xblue.netdev")
+	require.Contains(t, contents["10-mgmt.netdev"], "VLANFiltering=true")
+
+	networks, err := generateNetworkFileContents(context.TODO(), cfg)
+	require.NoError(t, err)
+
+	contents = map[string]string{}
+	for _, network := range networks {
+		contents[network.Name] = network.Contents
+	}
+
+	require.Equal(t, "[Match]\nName=evpn\n\n[Link]\nRequiredForOnline=no\n\n[Network]\nLinkLocalAddressing=no\nConfigureWithoutCarrier=yes\n", contents["26-evpn.network"])
+	require.Equal(t, "[Match]\nName=_xevpn\n\n[Link]\nRequiredForOnline=no\n\n[Network]\nBridge=evpn\nLinkLocalAddressing=no\nConfigureWithoutCarrier=yes\n\n[Bridge]\nLearning=yes\nVLANTunnel=yes\n", contents["26-_xevpn.network"])
+	require.NotContains(t, contents, "26-blue.network")
+
+	// Another port.
+	cfg = newCfg()
+	cfg.VTEP.Port = 4790
+	netdevs, err = generateNetdevFileContents(cfg)
+	require.NoError(t, err)
+
+	portContents := ""
+
+	for _, netdev := range netdevs {
+		if netdev.Name == "12-_xevpn.netdev" {
+			portContents = netdev.Contents
+		}
+	}
+
+	require.Contains(t, portContents, "\nDestinationPort=4790\n")
+
+	// A VTEP without VXLANs creates nothing.
+	cfg = newCfg()
+	cfg.VXLANs = nil
+	require.NoError(t, ValidateNetworkConfiguration(context.TODO(), &cfg, false))
+	require.Empty(t, cfg.VXLANBridge())
+
+	// Bad configurations.
+	tests := []struct {
+		change func(*api.SystemNetworkConfig)
+		err    string
+	}{
+		{func(c *api.SystemNetworkConfig) { c.VTEP = nil }, "vxlans need a vtep with a local address"},
+		{func(c *api.SystemNetworkConfig) { c.VTEP.Local = "" }, "vxlans need a vtep with a local address"},
+		{func(c *api.SystemNetworkConfig) { c.VTEP.Bridge = "" }, "vxlans need a vtep with a bridge"},
+		{func(c *api.SystemNetworkConfig) { c.VTEP.Local = "10.255.1.11" }, "vtep local address '10.255.1.11' isn't a static address of the host outside of a vrf"},
+		{func(c *api.SystemNetworkConfig) { c.VTEP.Port = 70000 }, "vtep port 70000 out of range"},
+		{func(c *api.SystemNetworkConfig) { c.VTEP.FirewallSources = []string{"10.255.0.0/33"} }, "vtep invalid firewall source '10.255.0.0/33'"},
+		{func(c *api.SystemNetworkConfig) { c.VTEP.Bridge = "mgmt" }, "duplicate interface/bond/vlan/wireguard/loopback/vrf/vxlan name: mgmt"},
+		{func(c *api.SystemNetworkConfig) { c.VTEP.Bridge = "blue" }, "duplicate interface/bond/vlan/wireguard/loopback/vrf/vxlan name: blue"},
+		{func(c *api.SystemNetworkConfig) { c.VXLANs[0].VNI = 0 }, "vxlan 0 vni 0 must be between 1 and 16777215"},
+		{func(c *api.SystemNetworkConfig) { c.VXLANs[0].VNI = 16777216 }, "vxlan 0 vni 16777216 must be between 1 and 16777215"},
+		{func(c *api.SystemNetworkConfig) { c.VXLANs[1].VNI = 10100 }, "vxlan 1 vni 10100 is already used by another vxlan"},
+		{func(c *api.SystemNetworkConfig) { c.VXLANs[1].VLAN = 0 }, "vxlan 1 vlan 0 must be between 1 and 4094"},
+		{func(c *api.SystemNetworkConfig) { c.VXLANs[1].VLAN = 4095 }, "vxlan 1 vlan 4095 must be between 1 and 4094"},
+		{func(c *api.SystemNetworkConfig) { c.VXLANs[1].VLAN = 100 }, "vxlan 1 vlan 100 is already used by another vxlan"},
+		{func(c *api.SystemNetworkConfig) { c.VXLANs[0].Name = "mgmt" }, "duplicate interface/bond/vlan/wireguard/loopback/vrf/vxlan name: mgmt"},
+		{func(c *api.SystemNetworkConfig) { c.VXLANs[0].FirewallSources = []string{"10.255.0.0/33"} }, "vxlan 0 invalid firewall source '10.255.0.0/33'"},
+	}
+
+	for _, test := range tests {
+		cfg := newCfg()
+		test.change(&cfg)
+		require.EqualError(t, ValidateNetworkConfiguration(context.TODO(), &cfg, false), test.err)
+	}
+}
+
+func TestVXLANUnderlayConfig(t *testing.T) {
+	t.Parallel()
+
+	newCfg := func() api.SystemNetworkConfig {
+		return api.SystemNetworkConfig{
+			Interfaces: []api.SystemNetworkInterface{
+				{Name: "mgmt", Hwaddr: "AA:BB:CC:DD:EE:01", Addresses: []string{"10.0.0.10/24"}, Roles: []string{"management", "cluster"}},
+				{Name: "uplink0", Hwaddr: "AA:BB:CC:DD:EE:02", Addresses: []string{"10.1.0.10/24"}, Roles: []string{"underlay"}},
+			},
+			Loopbacks: []api.SystemNetworkLoopback{{Name: "lo0", Addresses: []string{"10.255.0.11/32"}}},
+			VRFs:      []api.SystemNetworkVRF{{Name: "cust", Table: 100}},
+			VTEP:      &api.SystemNetworkVTEP{Bridge: "evpn", Local: "10.255.0.11"},
+			VXLANs:    []api.SystemNetworkVXLAN{{Name: "blue", VNI: 10100, VLAN: 100}},
+		}
+	}
+
+	cfg := newCfg()
+	require.NoError(t, ValidateNetworkConfiguration(context.TODO(), &cfg, false))
+
+	cfg = newCfg()
+	cfg.VTEP.Local = "10.1.0.10"
+	require.NoError(t, ValidateNetworkConfiguration(context.TODO(), &cfg, false))
+
+	// Without underlay interfaces, any static address outside of a VRF can be used.
+	cfg = newCfg()
+	cfg.Interfaces[1].Roles = nil
+	cfg.VTEP.Local = "10.0.0.10"
+	require.NoError(t, ValidateNetworkConfiguration(context.TODO(), &cfg, false))
+
+	// Bad configurations.
+	cfg = newCfg()
+	cfg.VTEP.Local = "10.0.0.10"
+	require.EqualError(t, ValidateNetworkConfiguration(context.TODO(), &cfg, false), "vtep local address '10.0.0.10' isn't on an underlay interface or the loopback")
+
+	cfg = newCfg()
+	cfg.Interfaces[1].VRF = "cust"
+	require.EqualError(t, ValidateNetworkConfiguration(context.TODO(), &cfg, false), "interface 'uplink0' with role 'underlay' cannot be in a vrf")
 }
