@@ -125,11 +125,29 @@ def TestIncusOSAPIApplicationsIncus(install_image):
         config = result["metadata"]["config"]
         config["persistent"] = True
 
-        result = vm.APIRequest("/1.0/system/fallback-listener", method="PUT", body=json.dumps({"config": config}))
-        if result["status_code"] != 200:
-            raise IncusOSException("unexpected status code %d: %s" % (result["error_code"], result["error"]))
+        # Verify the listener follows address changes and ignores the state sent by the client
+        for port in ("8445", "8446"):
+            config["listen_address"] = ":" + port
 
-        time.sleep(5)
+            result = vm.APIRequest("/1.0/system/fallback-listener", method="PUT", body=json.dumps({"config": config, "state": {"active": True}}))
+            if result["status_code"] != 200:
+                raise IncusOSException("unexpected status code %d: %s" % (result["error_code"], result["error"]))
+
+            time.sleep(5)
+
+            result = vm.APIRequest("/1.0/system/fallback-listener")
+            if result["status_code"] != 200:
+                raise IncusOSException("unexpected status code %d: %s" % (result["error_code"], result["error"]))
+
+            if not result["metadata"]["state"]["active"]:
+                raise IncusOSException("fallback listener isn't active")
+
+            listening = vm.RunCommand("ss", "-Hltn").stdout.decode()
+            if ":" + port + " " not in listening:
+                raise IncusOSException("fallback listener isn't listening on port " + port)
+
+        if ":8445 " in listening:
+            raise IncusOSException("fallback listener is still listening on its previous port")
 
         # Stop the application
         result = vm.APIRequest("/1.0/applications/incus/:stop", method="POST")
