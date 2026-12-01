@@ -38,6 +38,7 @@ ECDSA
 EFI
 EOF
 ESXi
+EVPN
 FAT
 fibre
 formatters
@@ -153,6 +154,7 @@ SSD
 struct
 structs
 subnet
+subnets
 SuperMicro
 symlink
 symlinks
@@ -184,12 +186,16 @@ VirtualBox
 VLAN
 VLANs
 VMware
+VNI
+VNIs
 VPN
 VRF
 VRFs
 VXLAN
 vSphere
 vSwitch
+VTEP
+VXLANs
 WireGuard
 WWN
 Xen
