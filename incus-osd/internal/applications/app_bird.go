@@ -73,6 +73,7 @@ func (b *bird) FactoryReset(ctx context.Context) error {
 	}
 
 	b.state.Applications.Bird.Config.Config = ""
+	b.state.Applications.Bird.Config.EVPN = nil
 
 	return nil
 }
@@ -290,7 +291,12 @@ func (*bird) WipeLocalData(_ context.Context) error {
 
 // apply writes a full configuration and starts, reconfigures or stops BIRD to match.
 func (b *bird) apply(ctx context.Context, cfg string) error {
-	err := writeBirdConfig(cfg)
+	oldCfg, err := os.ReadFile(birdConfigPath)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+
+	err = writeBirdConfig(cfg)
 	if err != nil {
 		return err
 	}
@@ -306,6 +312,13 @@ func (b *bird) apply(ctx context.Context, cfg string) error {
 	_, err = subprocess.RunCommandContext(ctx, "birdc", "-s", birdSocketPath, "configure")
 	if err != nil {
 		return fmt.Errorf("failed to reconfigure BIRD: %w", err)
+	}
+
+	for _, protocol := range birdRestartProtocols(birdGenerators, string(oldCfg), cfg) {
+		_, err = subprocess.RunCommandContext(ctx, "birdc", "-s", birdSocketPath, "restart", protocol)
+		if err != nil {
+			return fmt.Errorf("failed to restart BIRD protocol %s: %w", protocol, err)
+		}
 	}
 
 	return nil

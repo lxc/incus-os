@@ -40,6 +40,13 @@ func testBirdGenerator() birdGenerator {
 				minimal:  "protocol direct { ipv4; }\n",
 			}, nil
 		},
+		restart: func(oldCfg string, newCfg string) []string {
+			if oldCfg != newCfg {
+				return []string{"s"}
+			}
+
+			return nil
+		},
 	}
 }
 
@@ -125,6 +132,19 @@ func TestCheckBirdGenerated(t *testing.T) {
 	noCheck := testBirdGenerator()
 	noCheck.check = nil
 	require.NoError(t, checkBirdGenerated(t.Context(), []birdGenerator{noCheck}, nil, &api.ApplicationBirdConfig{Config: "fail\n"}))
+}
+
+func TestBirdRestartProtocols(t *testing.T) {
+	t.Parallel()
+
+	generators := []birdGenerator{testBirdGenerator()}
+
+	require.Equal(t, []string{"s"}, birdRestartProtocols(generators, "a", "b"))
+	require.Empty(t, birdRestartProtocols(generators, "a", "a"))
+
+	noRestart := testBirdGenerator()
+	noRestart.restart = nil
+	require.Empty(t, birdRestartProtocols([]birdGenerator{noRestart}, "a", "b"))
 }
 
 func TestBirdConfigLenient(t *testing.T) {

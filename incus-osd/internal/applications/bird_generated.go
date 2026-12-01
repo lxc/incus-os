@@ -49,10 +49,14 @@ type birdGenerator struct {
 
 	// generate returns the feature's part for a network configuration and bird application configuration.
 	generate func(ctx context.Context, netCfg *api.SystemNetworkConfig, cfg *api.ApplicationBirdConfig) (birdGeneratedPart, error)
+
+	// restart returns the generated protocols to restart after BIRD changed from oldCfg to newCfg, for changes
+	// that "birdc configure" doesn't apply fully. Optional.
+	restart func(oldCfg string, newCfg string) []string
 }
 
 // birdGenerators lists the features that generate parts of bird.conf.
-var birdGenerators = []birdGenerator{}
+var birdGenerators = []birdGenerator{birdEVPNGenerator}
 
 // birdGeneratorsActive reports whether a generator is active for the bird application configuration.
 func birdGeneratorsActive(generators []birdGenerator, cfg *api.ApplicationBirdConfig) bool {
@@ -197,6 +201,19 @@ func checkBirdGenerated(ctx context.Context, generators []birdGenerator, netCfg 
 	}
 
 	return nil
+}
+
+// birdRestartProtocols returns the generated protocols to restart after BIRD changed from oldCfg to newCfg.
+func birdRestartProtocols(generators []birdGenerator, oldCfg string, newCfg string) []string {
+	ret := []string{}
+
+	for _, g := range generators {
+		if g.restart != nil {
+			ret = append(ret, g.restart(oldCfg, newCfg)...)
+		}
+	}
+
+	return ret
 }
 
 // ValidateBirdNetwork checks that the settings of the bird application still fit a new network configuration.
