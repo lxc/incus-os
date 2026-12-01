@@ -25,6 +25,10 @@ The configuration is validated with `bird -p` before being applied. A valid conf
 `/var/lib/bird/bird.conf` and loaded with `birdc configure`, so existing sessions aren't reset unless the configuration requires it.
 Setting an empty configuration stops the daemon.
 
+The `config` and `evpn` fields are set together: a change replaces both, so leaving out `evpn` removes the
+generated EVPN part. Reading the configuration back returns only the raw configuration, without the generated
+parts (see [BGP EVPN](#bgp-evpn)), so it can be edited and applied again.
+
 An initial configuration can be provided at install time with a [`bird` seed](../seed.md),
 or in the application configuration of the image customizer. It's applied when the application first starts,
 so BGP sessions come up right after installation, without any API call. If it doesn't pass `bird -p`,
@@ -68,14 +72,16 @@ The `evpn` settings consist of:
 * `asn`: The local AS number of the EVPN sessions.
 
 * `route_target_asn`: Optionally, the AS number of the automatic route targets `<asn>:<vni>` (defaults to `asn`). It
-  must be the same on all hosts, so set it when the hosts have their own AS numbers.
+  must be the same on all hosts, so set it when the hosts have their own AS numbers. Only for the VXLANs of the
+  network configuration; Incus networks have their own, see below.
 
 * `peers`: Optionally, the EVPN peers (other hosts, route reflectors or switches) to reach over multihop sessions
   of their own, each with a `name`, an `address` and an `asn`. Leave it out when EVPN runs on sessions of the raw
   configuration, see below.
 
 * `route_targets`: Optionally, route targets other than the automatic one, each with the `vxlan` and its `route_target`
-  (`<asn>:<number>`), for example to match the route target a switch uses for that VNI.
+  (`<asn>:<number>`), for example to match the route target a switch uses for that VNI. Only for the VXLANs of the
+  network configuration; Incus networks have their own, see below.
 
 * `bfd`: Optionally, use BFD on the EVPN sessions. The raw configuration needs a `bfd` protocol with a `multihop`
   block.
@@ -84,13 +90,38 @@ The `evpn` settings consist of:
 
 From the network configuration, the `vtep` address is the source of the EVPN sessions and the address of the local
 VXLAN tunnel endpoint, which must be IPv4. Each VXLAN gets its own EVPN instance on the bridge of the VTEP, with the route
-distinguisher `<vtep>:<vni>`, so its VNI can be at most 65535, and the `vlan` of the VXLAN mapped to its VNI. Routes are
+distinguisher `<vtep>:<vlan>`, and the `vlan` of the VXLAN mapped to its VNI. The automatic route target `<asn>:<vni>`
+needs a 2 byte AS number (`route_target_asn`) for a VNI above 65535. Routes are
 only accepted when their tunnel endpoint is within the `firewall_sources` of the VXLANs.
 
 The raw configuration is responsible for reaching the other VTEPs: EVPN next hops are resolved in the main routing
 table, for example through BGP routes from the fabric. Without a raw configuration,
 IncusOS uses a minimal one with a router ID, the `device` protocol and the `direct` protocol, which is enough when the
 VTEPs share a network. The generated names start with `incusos_`, so the raw configuration shouldn't use that prefix.
+
+### VXLANs from Incus networks
+
+When the network configuration has a `vtep` but no `vxlans`, the VXLANs come from Incus instead: the first `vtep`
+network of the `default` project and the `evpn` networks on it, in all projects. An `evpn` network in another
+project has the name `<project>.<network>`, so its BIRD protocol is `incusos_evpn_<project>_<network>`. IncusOS reads them every 10 seconds and keeps the last ones it saw, so that
+BIRD keeps its EVPN instances while Incus is down. The `vtep` address and `firewall_sources` of the network
+configuration still apply; the Incus `vtep` network's `local` address replaces the address when it is set.
+
+The route targets are set on the Incus networks, which every cluster member shares, so that all hosts use the same
+route target for a VNI:
+
+* `evpn.route_target.asn` on the `vtep` network: the AS number of the automatic route targets `<asn>:<vni>`. Without
+  it, each host uses its own `asn`.
+
+* `evpn.route_target` on an `evpn` network: a route target other than the automatic one (`<asn>:<number>`).
+
+```
+incus network set vtep0 evpn.route_target.asn=65000
+incus network set red evpn.route_target=65001:200
+```
+
+The application refuses `route_target_asn` and `route_targets` in this case. A network without a usable route
+target, such as a VNI above 65535 with a 4 byte AS number, is left out and logged; the other networks keep working.
 
 ### EVPN on the fabric sessions
 
