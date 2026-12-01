@@ -25,7 +25,7 @@ Configuration fields are defined in the [`SystemFallbackListenerConfig` struct](
 
 The following configuration options can be set:
 
-* `listen_address`: Optional; the address to listen on, either as an `IP:port` such as `10.0.0.1:8445` or as a `:port` such as `:8445` to listen on all interfaces. When unset, IncusOS listens on all interfaces on a random port, which is shown on the system's terminal and in its logs. A change only applies the next time the fallback listener is started.
+* `listen_address`: Optional; the address to listen on, either as an `IP:port` such as `10.0.0.1:8445` or as a `:port` such as `:8445` to listen on all interfaces. When unset, IncusOS listens on all interfaces on a random port, which is shown on the system's terminal and in its logs. A change applies right away, moving a running fallback listener to the new address.
 
 * `persistent`: If `true`, always start the fallback listener at boot rather than only when the primary application is unavailable. Enabling the option also starts the fallback listener right away.
 
