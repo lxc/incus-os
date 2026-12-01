@@ -82,13 +82,13 @@ func TestBirdEVPNConfig(t *testing.T) {
 	require.Contains(t, cfg, `protocol evpn incusos_evpn_blue {
   eth { table incusos_eth_evpn; };
   evpn { table incusos_evpn; };
-  rd 10.214.214.15:10100;
+  rd 10.214.214.15:100;
   route target (rt, 65000, 10100);
   encapsulation vxlan { tunnel device "_xevpn"; router address 10.214.214.15; };
   vlan 0 { vid 100; vni 10100; };
 }
 `)
-	require.Contains(t, cfg, "  rd 10.214.214.15:20200;\n  route target (rt, 65001, 200);\n")
+	require.Contains(t, cfg, "  rd 10.214.214.15:200;\n  route target (rt, 65001, 200);\n")
 	require.Contains(t, cfg, "  vlan 0 { vid 200; vni 20200; };\n")
 	require.Contains(t, cfg, "  vlan 0 { vid 105; vni 10500; };\n")
 	require.NotContains(t, cfg, "\n  vni ")
@@ -162,7 +162,10 @@ func TestBirdEVPNConfigErrors(t *testing.T) {
 		{"vni used twice", func(n *api.SystemNetworkConfig, _ *api.ApplicationBirdEVPN) {
 			n.VXLANs[1].VNI = 10100
 		}, "vxlan red: vni 10100 is already used by vxlan blue"},
-		{"vni too large for the rd", func(n *api.SystemNetworkConfig, _ *api.ApplicationBirdEVPN) { n.VXLANs[1].VNI = 70000 }, "vxlan red: vni 70000 doesn't fit the route distinguisher <vtep>:<vni>, use a vni up to 65535"},
+		{"no automatic route target for a large vni with a 4 byte asn", func(n *api.SystemNetworkConfig, e *api.ApplicationBirdEVPN) {
+			n.VXLANs[0].VNI = 70000
+			e.RouteTargetASN = 4200000000
+		}, `vxlan blue: automatic route target "4200000000:70000" has an invalid number`},
 		{"number too large for a 4 byte rt asn", func(_ *api.SystemNetworkConfig, e *api.ApplicationBirdEVPN) {
 			e.RouteTargets[0].RouteTarget = "4200000000:70000"
 		}, `evpn route target for vxlan "red": route target "4200000000:70000" has an invalid number`},
@@ -208,4 +211,112 @@ func TestChangedBirdEVPNProtocols(t *testing.T) {
 
 	// Nothing to restart without an earlier generated configuration.
 	require.Empty(t, changedBirdEVPNProtocols("", newCfg))
+}
+
+func TestBirdEVPNConfigIncus(t *testing.T) {
+	t.Parallel()
+
+	// The route targets come from the Incus networks; the BIRD application only has the local AS and the peers.
+	_, evpn := birdEVPNTestConfig()
+	evpn.RouteTargetASN = 0
+	evpn.RouteTargets = nil
+
+	netCfg := &api.SystemNetworkConfig{
+		VTEP:   &api.SystemNetworkVTEP{Bridge: "vtep0", Local: "10.214.214.15", FirewallSources: []string{"10.214.214.16"}},
+		VXLANs: []api.SystemNetworkVXLAN{{Name: "blue", VNI: 10100, VLAN: 2}},
+	}
+
+	src := birdEVPNSource{netCfg: netCfg, tunnelPrefix: "vx-", incus: true, routeTargetASN: 65000}
+
+	// VXLANs from Incus: tunnel device vx-<vtep>, a route target for a network that doesn't exist (yet) is skipped.
+	src.routeTargets = map[string]string{"red": "65001:200"}
+	_, cfg, err := birdEVPNConfigFrom(src, evpn)
+	require.NoError(t, err)
+	require.Contains(t, cfg, `    import filter { if ifname = "vx-vtep0" then reject; accept; };`)
+	require.Contains(t, cfg, `  encapsulation vxlan { tunnel device "vx-vtep0"; router address 10.214.214.15; };`)
+	require.Contains(t, cfg, "  rd 10.214.214.15:2;\n  route target (rt, 65000, 10100);\n")
+	require.Contains(t, cfg, "  vlan 0 { vid 2; vni 10100; };\n")
+	require.NotContains(t, cfg, "incusos_evpn_red")
+
+	// A network's own route target (evpn.route_target) wins over the automatic one.
+	src.routeTargets = map[string]string{"blue": "65001:200"}
+	_, cfg, err = birdEVPNConfigFrom(src, evpn)
+	require.NoError(t, err)
+	require.Contains(t, cfg, "  route target (rt, 65001, 200);\n")
+	require.NotContains(t, cfg, "(rt, 65000, 10100)")
+
+	// One BIRD can't use is ignored, and the network falls back to the automatic route target.
+	src.routeTargets = map[string]string{"blue": "4200000000:70000"}
+	_, cfg, err = birdEVPNConfigFrom(src, evpn)
+	require.NoError(t, err)
+	require.Contains(t, cfg, "  route target (rt, 65000, 10100);\n")
+
+	// Without evpn.route_target.asn on the vtep, the local AS is used; the BIRD application's route_target_asn
+	// isn't.
+	src.routeTargets = nil
+	src.routeTargetASN = 0
+	evpnOld := *evpn
+	evpnOld.RouteTargetASN = 65000
+	evpnOld.RouteTargets = []api.ApplicationBirdEVPNRouteTarget{{VXLAN: "blue", RouteTarget: "65001:200"}}
+	_, cfg, err = birdEVPNConfigFrom(src, &evpnOld)
+	require.NoError(t, err)
+	require.Contains(t, cfg, "  route target (rt, 4200000105, 10100);\n")
+
+	// Every network gets its protocol: a VNI above 65535 works, as the RD uses the VLAN.
+	src.routeTargetASN = 65000
+
+	netCfg.VXLANs = append(netCfg.VXLANs, api.SystemNetworkVXLAN{Name: "big", VNI: 100100, VLAN: 3})
+	_, cfg, err = birdEVPNConfigFrom(src, evpn)
+	require.NoError(t, err)
+	require.Contains(t, cfg, "  rd 10.214.214.15:3;\n  route target (rt, 65000, 100100);\n")
+	require.Contains(t, cfg, "  vlan 0 { vid 3; vni 100100; };\n")
+
+	// Without an automatic route target for it (4 byte AS number), only that network is left out ...
+	src.routeTargetASN = 4200000000
+	_, cfg, err = birdEVPNConfigFrom(src, evpn)
+	require.NoError(t, err)
+	require.Contains(t, cfg, "protocol evpn incusos_evpn_blue {")
+	require.NotContains(t, cfg, "incusos_evpn_big")
+
+	// ... unless the network has a route target of its own.
+	src.routeTargets = map[string]string{"big": "65000:100100"}
+	_, cfg, err = birdEVPNConfigFrom(src, evpn)
+	require.NoError(t, err)
+	require.Contains(t, cfg, "protocol evpn incusos_evpn_big {")
+	require.Contains(t, cfg, "  route target (rt, 65000, 100100);\n")
+
+	// Without Incus networks yet: the sessions, but no bridge or EVPN protocols.
+	netCfg.VXLANs = nil
+	netCfg.VTEP.Bridge = ""
+	prelude, cfg, err := birdEVPNConfigFrom(src, evpn)
+	require.NoError(t, err)
+	require.Contains(t, prelude, "template bgp incusos_evpn_channel {\n")
+	require.Contains(t, cfg, "protocol bgp incusos_evpn_hv6 from incusos_evpn_peer")
+	require.Contains(t, prelude, "  return a ~ 10.214.214.16/32;\n")
+	require.NotContains(t, cfg, "protocol bridge")
+	require.NotContains(t, cfg, "protocol evpn")
+
+	// The network configuration as source still needs VXLANs.
+	_, _, err = birdEVPNConfigFrom(birdEVPNSource{netCfg: netCfg, tunnelPrefix: "_x"}, evpn)
+	require.EqualError(t, err, "evpn needs vxlans in the network configuration")
+}
+
+func TestBirdEVPNCheckSettings(t *testing.T) {
+	t.Parallel()
+
+	_, evpn := birdEVPNTestConfig()
+	incus := birdEVPNSource{incus: true}
+
+	// The network configuration as source uses the BIRD application's route targets.
+	require.NoError(t, birdEVPNCheckSettings(birdEVPNSource{}, evpn))
+
+	// Incus networks have their own: the BIRD application's are refused.
+	require.ErrorIs(t, birdEVPNCheckSettings(incus, evpn), errBirdEVPNIncusRouteTargets)
+
+	evpn.RouteTargets = nil
+	require.ErrorIs(t, birdEVPNCheckSettings(incus, evpn), errBirdEVPNIncusRouteTargets)
+
+	evpn.RouteTargetASN = 0
+	require.NoError(t, birdEVPNCheckSettings(incus, evpn))
+	require.NoError(t, birdEVPNCheckSettings(incus, nil))
 }

@@ -19,13 +19,15 @@ type ApplicationBirdEVPN struct {
 	ASN uint32 `json:"asn" yaml:"asn"`
 
 	// AS number of the automatic route targets (<asn>:<vni>), which must be the same on all hosts. Defaults to
-	// the local AS number.
+	// the local AS number. Only for the VXLANs of the network configuration: Incus networks use the vtep network's
+	// evpn.route_target.asn.
 	RouteTargetASN uint32 `json:"route_target_asn,omitempty" yaml:"route_target_asn,omitempty"`
 
 	// EVPN peers: the other hosts, route reflectors or switches.
 	Peers []ApplicationBirdEVPNPeer `json:"peers,omitempty" yaml:"peers,omitempty"`
 
-	// Route targets other than the automatic <route_target_asn>:<vni>, by VXLAN.
+	// Route targets other than the automatic <route_target_asn>:<vni>, by VXLAN. Only for the VXLANs of the
+	// network configuration: Incus networks use the evpn network's evpn.route_target.
 	RouteTargets []ApplicationBirdEVPNRouteTarget `json:"route_targets,omitempty" yaml:"route_targets,omitempty"`
 
 	// Use BFD on the EVPN sessions. The raw configuration must have a bfd protocol accepting multihop sessions.

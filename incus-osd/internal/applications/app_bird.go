@@ -198,6 +198,9 @@ func (b *bird) Start(ctx context.Context) error {
 		return nil
 	}
 
+	// With VXLANs from Incus, follow its networks.
+	b.watchIncusEVPN() //nolint:contextcheck // The watcher outlives the request that started BIRD.
+
 	return systemd.StartUnit(ctx, "bird.service")
 }
 

@@ -276,7 +276,14 @@ func inputRules(networkCfg *api.SystemNetworkConfig, bird bool) ([][]string, err
 		if vrf == "" {
 			port := networkCfg.VXLANPort()
 
-			for _, vxlan := range networkCfg.EffectiveVXLANs() {
+			vxlans := networkCfg.EffectiveVXLANs()
+
+			// With VXLANs managed by Incus, the VTEP's sources apply to all of them.
+			if len(vxlans) == 0 && networkCfg.VTEP != nil && networkCfg.VTEP.Local != "" {
+				vxlans = []api.SystemNetworkVXLAN{{FirewallSources: networkCfg.VTEP.FirewallSources}}
+			}
+
+			for _, vxlan := range vxlans {
 				for _, source := range vxlan.FirewallSources {
 					family := "ip"
 					if strings.Contains(source, ":") {
@@ -449,7 +456,9 @@ func vxlanRules(networkCfg *api.SystemNetworkConfig) [][]string {
 	}
 
 	vxlans := networkCfg.EffectiveVXLANs()
-	if len(underlay) == 0 || len(vxlans) == 0 {
+	incusVXLANs := len(vxlans) == 0 && networkCfg.VTEP != nil && networkCfg.VTEP.Local != ""
+
+	if len(underlay) == 0 || (len(vxlans) == 0 && !incusVXLANs) {
 		return nil
 	}
 
@@ -464,6 +473,17 @@ func vxlanRules(networkCfg *api.SystemNetworkConfig) [][]string {
 	rules := [][]string{
 		{"udp", "dport", port, "iifname", "!=", nftSet(underlay), "counter", "drop"},
 		{"meta", "nfproto", "ipv6", "exthdr", "frag", "exists", "udp", "dport", port, "counter", "drop"},
+	}
+
+	// With VXLANs managed by Incus, the VNIs aren't known here: the VXLAN device's VNI filter drops unknown ones,
+	// and the VTEP's sources apply to all.
+	if incusVXLANs {
+		sources := sourcePrefixes(networkCfg.VTEP.FirewallSources, family == "ip6")
+		if len(sources) == 0 {
+			return append(rules, []string{family, "daddr", local, "udp", "dport", port, "counter", "drop"})
+		}
+
+		return append(rules, []string{family, "daddr", local, "udp", "dport", port, family, "saddr", "!=", nftSet(sources), "counter", "drop"})
 	}
 
 	// The single VXLAN device listens on the VTEP's address and port for all VNIs.

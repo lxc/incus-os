@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/netip"
 	"regexp"
 	"slices"
@@ -59,6 +60,42 @@ func birdRouteTarget(rt string) (string, error) {
 // birdEVPNConfig generates the BIRD configuration of the VXLANs in the network configuration: the prelude goes
 // before the raw configuration, the rest after it. Empty strings mean that EVPN isn't configured.
 func birdEVPNConfig(netCfg *api.SystemNetworkConfig, evpn *api.ApplicationBirdEVPN) (string, string, error) {
+	return birdEVPNConfigFrom(birdEVPNSource{netCfg: netCfg, tunnelPrefix: "_x"}, evpn)
+}
+
+// birdEVPNSource is where the VXLANs come from: the network configuration (tunnel device "_x<bridge>") or Incus
+// vtep/evpn networks (tunnel device "vx-<vtep>"), which may not exist yet. Incus networks carry their own route
+// targets, which every member shares.
+type birdEVPNSource struct {
+	netCfg       *api.SystemNetworkConfig
+	tunnelPrefix string
+	incus        bool
+
+	// Incus only: the vtep's evpn.route_target.asn (0 if not set) and the evpn networks' evpn.route_target.
+	routeTargetASN uint32
+	routeTargets   map[string]string
+}
+
+// errBirdEVPNIncusRouteTargets refuses route targets in the BIRD application when the VXLANs are Incus networks.
+var errBirdEVPNIncusRouteTargets = errors.New("evpn route_target_asn and route_targets don't apply to Incus networks: set evpn.route_target.asn on the vtep network and evpn.route_target on an evpn network instead")
+
+// birdEVPNCheckSettings refuses EVPN settings that the source doesn't use, so that they don't silently do nothing.
+func birdEVPNCheckSettings(src birdEVPNSource, evpn *api.ApplicationBirdEVPN) error {
+	if evpn == nil || !src.incus {
+		return nil
+	}
+
+	if evpn.RouteTargetASN != 0 || len(evpn.RouteTargets) > 0 {
+		return errBirdEVPNIncusRouteTargets
+	}
+
+	return nil
+}
+
+// birdEVPNConfigFrom generates the BIRD EVPN configuration for the VXLANs of a source.
+func birdEVPNConfigFrom(src birdEVPNSource, evpn *api.ApplicationBirdEVPN) (string, string, error) {
+	netCfg := src.netCfg
+
 	if evpn == nil {
 		return "", "", nil
 	}
@@ -76,11 +113,11 @@ func birdEVPNConfig(netCfg *api.SystemNetworkConfig, evpn *api.ApplicationBirdEV
 		vxlans = netCfg.EffectiveVXLANs()
 	}
 
-	if len(vxlans) == 0 {
+	if len(vxlans) == 0 && !src.incus {
 		return "", "", errors.New("evpn needs vxlans in the network configuration")
 	}
 
-	if netCfg.VTEP == nil || netCfg.VTEP.Local == "" || netCfg.VTEP.Bridge == "" {
+	if netCfg == nil || netCfg.VTEP == nil || netCfg.VTEP.Local == "" || (len(vxlans) > 0 && netCfg.VTEP.Bridge == "") {
 		return "", "", errors.New("evpn needs a vtep with a local address and a bridge")
 	}
 
@@ -94,15 +131,27 @@ func birdEVPNConfig(netCfg *api.SystemNetworkConfig, evpn *api.ApplicationBirdEV
 		return "", "", fmt.Errorf("evpn needs an IPv4 vtep address, not %q", vtep)
 	}
 
+	// Incus networks take the AS of the automatic route targets from the vtep network, the network configuration
+	// from the BIRD application. Either falls back to the local AS.
 	rtASN := evpn.RouteTargetASN
+	if src.incus {
+		rtASN = src.routeTargetASN
+	}
+
 	if rtASN == 0 {
 		rtASN = evpn.ASN
 	}
 
-	// The VTEPs that may be tunnel endpoints are the firewall sources of the VXLANs.
+	// The VTEPs that may be tunnel endpoints are the firewall sources of the VXLANs, or of the VTEP when Incus has
+	// no VXLANs (yet).
 	vtepPrefixes := []string{}
 
-	for _, vxlan := range vxlans {
+	sourceVXLANs := vxlans
+	if len(sourceVXLANs) == 0 && netCfg != nil && netCfg.VTEP != nil {
+		sourceVXLANs = []api.SystemNetworkVXLAN{{Name: "vtep", FirewallSources: netCfg.VTEP.FirewallSources}}
+	}
+
+	for _, vxlan := range sourceVXLANs {
 		for _, source := range vxlan.FirewallSources {
 			prefix, err := netip.ParsePrefix(source)
 			if err != nil {
@@ -153,7 +202,7 @@ func birdEVPNConfig(netCfg *api.SystemNetworkConfig, evpn *api.ApplicationBirdEV
 		b.WriteString("  eth {\n")
 		fmt.Fprintf(&b, "    table incusos_eth_%s;\n", ident)
 		b.WriteString("    preference 200;\n")
-		fmt.Fprintf(&b, "    import filter { if ifname = \"_x%s\" then reject; accept; };\n", name)
+		fmt.Fprintf(&b, "    import filter { if ifname = \"%s%s\" then reject; accept; };\n", src.tunnelPrefix, name)
 		b.WriteString("    export all;\n")
 		b.WriteString("  };\n")
 		fmt.Fprintf(&b, "  bridge device \"%s\";\n", name)
@@ -169,17 +218,39 @@ func birdEVPNConfig(netCfg *api.SystemNetworkConfig, evpn *api.ApplicationBirdEV
 		b.WriteString("  evpn { table incusos_evpn; };\n")
 		fmt.Fprintf(&b, "  rd %s;\n", rd)
 		fmt.Fprintf(&b, "  route target %s;\n", rt)
-		fmt.Fprintf(&b, "  encapsulation vxlan { tunnel device \"_x%s\"; router address %s; };\n", bridge, vtep)
+		fmt.Fprintf(&b, "  encapsulation vxlan { tunnel device \"%s%s\"; router address %s; };\n", src.tunnelPrefix, bridge, vtep)
 		fmt.Fprintf(&b, "  vlan 0 { vid %d; vni %d; };\n", vxlan.VLAN, vxlan.VNI)
 		b.WriteString("}\n")
 	}
 
-	writeBridge(bridge)
+	if len(vxlans) > 0 {
+		writeBridge(bridge)
+	}
 
-	// Route targets other than the automatic one.
+	// Route targets other than the automatic one: on the Incus networks, or in the BIRD application for the
+	// network configuration.
 	routeTargets := map[string]string{}
 
+	if src.incus {
+		for name, value := range src.routeTargets {
+			// Incus checks the value; one that BIRD can't use mustn't hold back the other networks.
+			rt, err := birdRouteTarget(value)
+			if err != nil {
+				slog.Warn("Ignoring the route target of an Incus network", "network", name, "err", err)
+
+				continue
+			}
+
+			routeTargets[name] = rt
+		}
+	}
+
 	for _, override := range evpn.RouteTargets {
+		if src.incus {
+			// Refused by the API (birdEVPNCheckSettings); a stored one is ignored.
+			break
+		}
+
 		index := slices.IndexFunc(vxlans, func(v api.SystemNetworkVXLAN) bool { return v.Name == override.VXLAN })
 		if index < 0 {
 			return "", "", fmt.Errorf("evpn route target for vxlan %q: the vxlan doesn't exist", override.VXLAN)
@@ -206,21 +277,26 @@ func birdEVPNConfig(netCfg *api.SystemNetworkConfig, evpn *api.ApplicationBirdEV
 			return "", "", err
 		}
 
-		// RD <vtep>:<vni>, so the VNI must fit the 16 bit number of an IP-form RD. A VNI is used once, so is
-		// the RD.
-		if vxlan.VNI > 65535 {
-			return "", "", fmt.Errorf("%s: vni %d doesn't fit the route distinguisher <vtep>:<vni>, use a vni up to 65535", what, vxlan.VNI)
-		}
-
 		rt, ok := routeTargets[vxlan.Name]
 		if !ok {
 			rt, err = birdRouteTarget(fmt.Sprintf("%d:%d", rtASN, vxlan.VNI))
 			if err != nil {
+				// A 4 byte AS number leaves 16 bits, too few for a larger VNI. One such Incus network
+				// mustn't hold back the others: it is left out and logged, as there is no route target
+				// for it.
+				if src.incus {
+					slog.Warn("Leaving an Incus network out of BIRD: no automatic route target, set evpn.route_target.asn on the vtep network to a 2 byte AS number or evpn.route_target on the network", "network", vxlan.Name, "vni", vxlan.VNI, "err", err)
+
+					continue
+				}
+
 				return "", "", fmt.Errorf("%s: automatic %w", what, err)
 			}
 		}
 
-		writeEVPN(vxlan, fmt.Sprintf("%s:%d", vtep, vxlan.VNI), rt)
+		// RD <vtep>:<vlan>: the VLAN is unique on the VTEP and always fits the 16 bit number of an IP-form RD,
+		// which a VNI doesn't.
+		writeEVPN(vxlan, fmt.Sprintf("%s:%d", vtep, vxlan.VLAN), rt)
 	}
 
 	// The multihop sessions of the evpn peers, from the VTEP address.
@@ -327,9 +403,10 @@ func birdEVPNPrelude(vtep string, vtepPrefixes []string, receiveLimit int) strin
 	return p.String()
 }
 
-// birdEVPNPart returns the generated BGP EVPN part of bird.conf. It is empty when EVPN isn't configured.
-func birdEVPNPart(netCfg *api.SystemNetworkConfig, evpn *api.ApplicationBirdEVPN) (birdGeneratedPart, error) {
-	prelude, generated, err := birdEVPNConfig(netCfg, evpn)
+// birdEVPNPartFrom returns the generated BGP EVPN part of bird.conf for the VXLANs of a source. It is empty when
+// EVPN isn't configured.
+func birdEVPNPartFrom(src birdEVPNSource, evpn *api.ApplicationBirdEVPN) (birdGeneratedPart, error) {
+	prelude, generated, err := birdEVPNConfigFrom(src, evpn)
 	if err != nil {
 		return birdGeneratedPart{}, err
 	}
@@ -341,14 +418,20 @@ func birdEVPNPart(netCfg *api.SystemNetworkConfig, evpn *api.ApplicationBirdEVPN
 	return birdGeneratedPart{
 		prelude:  prelude,
 		config:   generated,
-		routerID: netCfg.VTEP.Local,
+		routerID: src.netCfg.VTEP.Local,
 		minimal:  "# The routes to the other VTEPs, so the EVPN next hops resolve.\nprotocol direct { ipv4; ipv6; }\n",
 	}, nil
 }
 
-// birdFullConfig returns bird.conf for a raw configuration and the EVPN settings.
+// birdFullConfig returns bird.conf for a raw configuration and the EVPN settings, with the VXLANs of the network
+// configuration.
 func birdFullConfig(raw string, netCfg *api.SystemNetworkConfig, evpn *api.ApplicationBirdEVPN) (string, error) {
-	part, err := birdEVPNPart(netCfg, evpn)
+	return birdFullConfigFrom(raw, birdEVPNSource{netCfg: netCfg, tunnelPrefix: "_x"}, evpn)
+}
+
+// birdFullConfigFrom returns bird.conf for a raw configuration and the EVPN settings, with the VXLANs of a source.
+func birdFullConfigFrom(raw string, src birdEVPNSource, evpn *api.ApplicationBirdEVPN) (string, error) {
+	part, err := birdEVPNPartFrom(src, evpn)
 	if err != nil {
 		return "", err
 	}
@@ -356,8 +439,8 @@ func birdFullConfig(raw string, netCfg *api.SystemNetworkConfig, evpn *api.Appli
 	return birdCombineConfig(raw, []birdGeneratedPart{part}), nil
 }
 
-// birdEVPNGenerator generates the BGP EVPN part of bird.conf from the VXLANs of the network configuration and
-// the evpn settings of the bird application.
+// birdEVPNGenerator generates the BGP EVPN part of bird.conf from the VXLANs, of the network configuration or of
+// the Incus networks, and the evpn settings of the bird application.
 var birdEVPNGenerator = birdGenerator{
 	name:          "evpn",
 	preludeHeader: birdEVPNPreludeHeader,
@@ -366,8 +449,13 @@ var birdEVPNGenerator = birdGenerator{
 	active: func(cfg *api.ApplicationBirdConfig) bool {
 		return cfg.EVPN != nil
 	},
-	generate: func(_ context.Context, netCfg *api.SystemNetworkConfig, cfg *api.ApplicationBirdConfig) (birdGeneratedPart, error) {
-		return birdEVPNPart(netCfg, cfg.EVPN)
+	// Settings stored before the VXLANs moved to Incus only give a warning at boot rather than keeping BIRD from
+	// starting.
+	check: func(ctx context.Context, netCfg *api.SystemNetworkConfig, cfg *api.ApplicationBirdConfig) error {
+		return birdEVPNCheckSettings(birdEVPNSourceFor(ctx, netCfg), cfg.EVPN)
+	},
+	generate: func(ctx context.Context, netCfg *api.SystemNetworkConfig, cfg *api.ApplicationBirdConfig) (birdGeneratedPart, error) {
+		return birdEVPNPartFrom(birdEVPNSourceFor(ctx, netCfg), cfg.EVPN)
 	},
 	// BIRD keeps the old route target on the IMET route of an EVPN protocol whose export target changed, so the
 	// other VTEPs stop flooding to this one. Restarting the changed EVPN protocols announces it again.
