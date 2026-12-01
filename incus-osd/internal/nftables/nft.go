@@ -232,7 +232,7 @@ func ApplyInputFilters(ctx context.Context, networkCfg *api.SystemNetworkConfig)
 		return err
 	}
 
-	// Allow BGP and BFD when the BIRD application is present.
+	// Allow BGP and BFD (single hop and multihop) when the BIRD application is present.
 	_, birdErr := os.Stat("/usr/sbin/bird")
 
 	rules, err := inputRules(networkCfg, birdErr == nil)
@@ -268,7 +268,7 @@ func inputRules(networkCfg *api.SystemNetworkConfig, bird bool) ([][]string, err
 		if bird {
 			rules = append(rules,
 				[]string{"tcp", "dport", "179", "accept"},
-				[]string{"udp", "dport", "{3784,3785}", "accept"},
+				[]string{"udp", "dport", "{3784,3785,4784}", "accept"},
 			)
 		}
 
