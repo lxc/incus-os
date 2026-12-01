@@ -1013,6 +1013,13 @@ definitions:
                     $ref: '#/definitions/SystemNetworkVRF'
                 type: array
                 x-go-name: VRFs
+            vtep:
+                $ref: '#/definitions/SystemNetworkVTEP'
+            vxlans:
+                items:
+                    $ref: '#/definitions/SystemNetworkVXLAN'
+                type: array
+                x-go-name: VXLANs
             wireguard:
                 items:
                     $ref: '#/definitions/SystemNetworkWireguard'
@@ -1523,6 +1530,67 @@ definitions:
                 type: string
                 x-go-name: VRF
         title: SystemNetworkVRFRoute contains information about a route in the table of a VRF.
+        type: object
+        x-go-package: github.com/lxc/incus-os/incus-osd/api
+    SystemNetworkVTEP:
+        description: |-
+            SystemNetworkVTEP contains the local VXLAN tunnel endpoint (VTEP): one VLAN-aware bridge with a single VXLAN
+            device that carries all VXLANs, each as a VLAN mapped to its VNI.
+        properties:
+            bridge:
+                description: Name of the VLAN-aware bridge that instances attach to, with the VLAN of their VXLAN.
+                type: string
+                x-go-name: Bridge
+            firewall_sources:
+                description: Addresses or subnets allowed to send VXLAN traffic, for VXLANs without their own.
+                items:
+                    type: string
+                type: array
+                x-go-name: FirewallSources
+            local:
+                description: Local VTEP address, one of the host's static addresses.
+                type: string
+                x-go-name: Local
+            mtu:
+                description: MTU of the bridge and its VXLAN device.
+                format: int64
+                type: integer
+                x-go-name: MTU
+            port:
+                description: UDP port, 4789 if not set.
+                format: int64
+                type: integer
+                x-go-name: Port
+        type: object
+        x-go-package: github.com/lxc/incus-os/incus-osd/api
+    SystemNetworkVXLAN:
+        description: |-
+            SystemNetworkVXLAN contains a VXLAN: a VLAN of the VTEP's bridge mapped to a VNI, whose forwarding entries are
+            managed by a routing daemon, such as BIRD with BGP EVPN.
+        properties:
+            firewall_sources:
+                description: |-
+                    Addresses or subnets allowed to send VXLAN traffic with this VNI. When the host has underlay interfaces, the
+                    VXLAN only accepts traffic from them. Defaults to the ones of the VTEP.
+                items:
+                    type: string
+                type: array
+                x-go-name: FirewallSources
+            name:
+                type: string
+                x-go-name: Name
+            vlan:
+                description: |-
+                    VLAN of the VXLAN on the VTEP's bridge. Instances attach to that bridge with this VLAN, so it must be the same
+                    on all hosts they move between.
+                format: int64
+                type: integer
+                x-go-name: VLAN
+            vni:
+                description: VXLAN network identifier.
+                format: int64
+                type: integer
+                x-go-name: VNI
         type: object
         x-go-package: github.com/lxc/incus-os/incus-osd/api
     SystemNetworkWireguard:
