@@ -33,6 +33,7 @@ decrypted
 Dedibox
 DELL
 DHCP
+distinguisher
 DNS
 ECDSA
 EFI
@@ -97,6 +98,7 @@ Mbps
 MOK
 MTU
 multicast
+multihop
 multipath
 Multipath
 NAA
@@ -195,6 +197,8 @@ VXLAN
 vSphere
 vSwitch
 VTEP
+vtep
+VTEPs
 VXLANs
 WireGuard
 WWN
