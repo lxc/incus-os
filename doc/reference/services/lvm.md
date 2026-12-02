@@ -19,6 +19,9 @@ The following configuration options can be set:
   The hardware watchdog must support the value and all servers of the cluster must use the same one.
   `sanlock` recommends lowering it together with `io_timeout`, for example `30` with an `io_timeout` of `5`.
 
+* `skip_discards`: If `true`, don't discard the space freed on the physical volumes when a logical volume is removed or shrunk, defaults to `false`.
+  This can be useful on storage arrays where discards are slow or unsupported.
+
 Changing the timeouts or the host identifier restarts the service, which fails while any shared logical volume is active.
 
 ## Debugging
