@@ -1939,6 +1939,9 @@ definitions:
                     $ref: '#/definitions/SystemUpdateMaintenanceWindow'
                 type: array
                 x-go-name: MaintenanceWindows
+            skip_startup_check:
+                type: boolean
+                x-go-name: SkipStartupCheck
         title: SystemUpdateConfig defines a struct to hold configuration details for the update checks.
         type: object
         x-go-package: github.com/lxc/incus-os/incus-osd/api

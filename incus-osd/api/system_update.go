@@ -20,6 +20,7 @@ type SystemUpdateConfig struct {
 	Channel            string                          `json:"channel"                       yaml:"channel"`
 	CheckFrequency     string                          `json:"check_frequency"               yaml:"check_frequency"`
 	MaintenanceWindows []SystemUpdateMaintenanceWindow `json:"maintenance_windows,omitempty" yaml:"maintenance_windows,omitempty"`
+	SkipStartupCheck   bool                            `json:"skip_startup_check"            yaml:"skip_startup_check"`
 }
 
 // SystemUpdateState holds information about the current update state.
