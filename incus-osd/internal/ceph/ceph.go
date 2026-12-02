@@ -978,14 +978,19 @@ func execCephScript(incusClient incus.InstanceServer, cephContainerName string, 
 	}
 
 	// Execute the configuration script.
+	var stderr bytes.Buffer
+
+	dataDone := make(chan bool)
+
 	op, err := incusClient.ExecInstance(cephContainerName, incusapi.InstanceExecPost{
 		Command:     []string{"sh", "-eux"},
 		WaitForWS:   true,
 		Interactive: false,
 	}, &incus.InstanceExecArgs{
-		Stdin:  &buf,
-		Stdout: nil,
-		Stderr: nil,
+		Stdin:    &buf,
+		Stdout:   nil,
+		Stderr:   &stderr,
+		DataDone: dataDone,
 	})
 	if err != nil {
 		return err
@@ -996,13 +1001,25 @@ func execCephScript(incusClient incus.InstanceServer, cephContainerName string, 
 		return err
 	}
 
+	<-dataDone
+
 	// Check the script's exit code.
 	exitCode, ok := op.Get().Metadata["return"].(float64)
 	if !ok || exitCode != 0 {
-		return errors.New("script '" + configScript + "' failed in container " + cephContainerName)
+		return errors.New("script '" + configScript + "' failed in container " + cephContainerName + ": " + scriptErrorTail(stderr.String()))
 	}
 
 	return nil
+}
+
+// scriptErrorTail returns the last few lines of a script's trace output.
+func scriptErrorTail(output string) string {
+	lines := strings.Split(strings.TrimSpace(output), "\n")
+	if len(lines) > 5 {
+		lines = lines[len(lines)-5:]
+	}
+
+	return strings.Join(lines, " | ")
 }
 
 func ensureDeviceIsEncrypted(ctx context.Context, deviceID string) (string, string, error) {
