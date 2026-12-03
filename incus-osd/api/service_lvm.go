@@ -10,6 +10,7 @@ type ServiceLVMConfig struct {
 	SystemID        int  `json:"system_id"        yaml:"system_id"`
 	IOTimeout       int  `json:"io_timeout"       yaml:"io_timeout"`
 	WatchdogTimeout int  `json:"watchdog_timeout" yaml:"watchdog_timeout"`
+	SkipDiscards    bool `json:"skip_discards"    yaml:"skip_discards"`
 }
 
 // ServiceLVM represents the state and configuration of the LVM service.

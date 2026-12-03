@@ -157,8 +157,12 @@ func (n *LVM) Update(ctx context.Context, req any) error {
 
 	running := n.state.Services.LVM.Config.Enabled
 
+	// Discards are only read by the LVM commands, so can be changed live.
+	oldConfig := n.state.Services.LVM.Config
+	oldConfig.SkipDiscards = newState.Config.SkipDiscards
+
 	// Stop the service if it's being disabled or reconfigured, the lockspaces can't be changed live.
-	if running && newState.Config != n.state.Services.LVM.Config {
+	if running && newState.Config != oldConfig {
 		err := n.Stop(ctx)
 		if err != nil {
 			return err
@@ -272,6 +276,11 @@ func (n *LVM) configure(_ context.Context) error {
 		return err
 	}
 
+	issueDiscards := 1
+	if n.state.Services.LVM.Config.SkipDiscards {
+		issueDiscards = 0
+	}
+
 	// Metadata archiving is disabled as /etc/lvm is wiped on every boot and the archive otherwise grows unbounded.
 	lvmlocal := fmt.Sprintf(`global {
 	use_lvmlockd = 1
@@ -284,13 +293,13 @@ local {
 
 devices {
 	filter = [ "r|^/dev/drbd|", "r|^/dev/mapper/[lL]instor|", "r|^/dev/zd|", "r|^/dev/rbd|", "r|^/dev/nbd|" ]
-	issue_discards = 1
+	issue_discards = %d
 }
 
 backup {
 	archive = 0
 }
-`, lvmKillCommand, n.state.Services.LVM.Config.SystemID)
+`, lvmKillCommand, n.state.Services.LVM.Config.SystemID, issueDiscards)
 
 	err = os.WriteFile("/etc/lvm/lvmlocal.conf", []byte(lvmlocal), 0o600)
 	if err != nil {
