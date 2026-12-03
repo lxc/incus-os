@@ -446,7 +446,7 @@ func TestBadNetworkConfig(t *testing.T) {
 		require.NoError(t, err)
 
 		err = ValidateNetworkConfiguration(context.TODO(), &cfg, false)
-		require.EqualError(t, err, "duplicate interface/bond/vlan/wireguard name: iface")
+		require.EqualError(t, err, "duplicate interface/bond/vlan/wireguard/loopback/vrf name: iface")
 	}
 
 	{
@@ -1147,4 +1147,277 @@ func TestDecodeLLDPCapabilities(t *testing.T) {
 	require.Equal(t, []string{}, decodeLLDPCapabilities(0))
 	require.Equal(t, []string{"other", "station"}, decodeLLDPCapabilities(0x81))
 	require.Equal(t, []string{"bridge", "router", "c-vlan", "tpmr"}, decodeLLDPCapabilities(0x514))
+}
+
+func TestLoopbackConfig(t *testing.T) {
+	t.Parallel()
+
+	cfg := api.SystemNetworkConfig{Loopbacks: []api.SystemNetworkLoopback{
+		{Name: "loopback", Addresses: []string{"10.255.0.11/32", "2001:db8::11/128"}},
+		{Name: "anycast", Addresses: []string{"192.0.2.53/32"}},
+	}}
+
+	err := ValidateNetworkConfiguration(context.TODO(), &cfg, true)
+	require.NoError(t, err)
+
+	cfgs, err := generateNetdevFileContents(cfg)
+	require.NoError(t, err)
+	require.Len(t, cfgs, 2)
+	require.Equal(t, "08-loopback.netdev", cfgs[0].Name)
+	require.Equal(t, "[NetDev]\nName=loopback\nKind=dummy\n", cfgs[0].Contents)
+	require.Equal(t, "08-anycast.netdev", cfgs[1].Name)
+	require.Equal(t, "[NetDev]\nName=anycast\nKind=dummy\n", cfgs[1].Contents)
+
+	cfgs, err = generateNetworkFileContents(context.TODO(), cfg)
+	require.NoError(t, err)
+	require.Len(t, cfgs, 2)
+	require.Equal(t, "24-loopback.network", cfgs[0].Name)
+	require.Equal(t, "[Match]\nName=loopback\n\n[Link]\nRequiredForOnline=no\n\n[Network]\nLinkLocalAddressing=no\nConfigureWithoutCarrier=yes\nAddress=10.255.0.11/32\nAddress=2001:db8::11/128\n", cfgs[0].Contents)
+	require.Equal(t, "24-anycast.network", cfgs[1].Name)
+	require.Equal(t, "[Match]\nName=anycast\n\n[Link]\nRequiredForOnline=no\n\n[Network]\nLinkLocalAddressing=no\nConfigureWithoutCarrier=yes\nAddress=192.0.2.53/32\n", cfgs[1].Contents)
+}
+
+func TestLoopbackValidation(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		loopback api.SystemNetworkLoopback
+		err      string
+	}{
+		{api.SystemNetworkLoopback{Name: "loopback", Addresses: []string{"10.255.0.0/24"}}, "loopback 0 address 0 '10.255.0.0/24' must be a /32 or /128"},
+		{api.SystemNetworkLoopback{Name: "loopback", Addresses: []string{"127.0.0.2/32"}}, "loopback 0 address 0 '127.0.0.2/32' is reserved"},
+		{api.SystemNetworkLoopback{Name: "loopback", Addresses: []string{"fe80::1/128"}}, "loopback 0 address 0 'fe80::1/128' is reserved"},
+		{api.SystemNetworkLoopback{Name: "loopback", Addresses: []string{"10.255.0.1/32", "10.255.0.1/32"}}, "loopback 0 address 1 '10.255.0.1/32' is a duplicate"},
+		{api.SystemNetworkLoopback{Name: "loopback", Addresses: []string{"10.255.0.1"}}, "loopback 0 address 0 invalid IP address '10.255.0.1', must provide a CIDR mask"},
+		{api.SystemNetworkLoopback{Name: "loopback"}, "loopback 0 has no addresses"},
+		{api.SystemNetworkLoopback{Addresses: []string{"10.255.0.1/32"}}, "loopback 0 has no name"},
+		{api.SystemNetworkLoopback{Name: "lo", Addresses: []string{"10.255.0.1/32"}}, "loopback 0 name 'lo' is reserved for the loopback interface"},
+	}
+
+	for _, tt := range tests {
+		cfg := api.SystemNetworkConfig{
+			Interfaces: []api.SystemNetworkInterface{{Name: "uplink", Hwaddr: "AA:BB:CC:DD:EE:FF", Addresses: []string{"dhcp4"}}},
+			Loopbacks:  []api.SystemNetworkLoopback{tt.loopback},
+		}
+
+		require.EqualError(t, ValidateNetworkConfiguration(context.TODO(), &cfg, false), tt.err)
+	}
+
+	// Loopback names share the namespace of the other interfaces.
+	cfg := api.SystemNetworkConfig{
+		Interfaces: []api.SystemNetworkInterface{{Name: "uplink", Hwaddr: "AA:BB:CC:DD:EE:FF", Addresses: []string{"dhcp4"}}},
+		Loopbacks:  []api.SystemNetworkLoopback{{Name: "uplink", Addresses: []string{"10.255.0.1/32"}}},
+	}
+
+	require.EqualError(t, ValidateNetworkConfiguration(context.TODO(), &cfg, false), "duplicate interface/bond/vlan/wireguard/loopback/vrf name: uplink")
+
+	// An address can only be on one loopback.
+	cfg = api.SystemNetworkConfig{
+		Interfaces: []api.SystemNetworkInterface{{Name: "uplink", Hwaddr: "AA:BB:CC:DD:EE:FF", Addresses: []string{"dhcp4"}}},
+		Loopbacks: []api.SystemNetworkLoopback{
+			{Name: "loopback", Addresses: []string{"2001:db8::1/128"}},
+			{Name: "anycast", Addresses: []string{"2001:DB8:0::1/128"}},
+		},
+	}
+
+	require.EqualError(t, ValidateNetworkConfiguration(context.TODO(), &cfg, false), "loopback 1 address 0 '2001:DB8:0::1/128' is a duplicate")
+}
+
+func TestVRFConfig(t *testing.T) {
+	t.Parallel()
+
+	newCfg := func() api.SystemNetworkConfig {
+		return api.SystemNetworkConfig{
+			Interfaces: []api.SystemNetworkInterface{
+				{Name: "mgmt", Hwaddr: "AA:BB:CC:DD:EE:01", Addresses: []string{"10.0.0.10/24"}, Roles: []string{"management", "cluster"}},
+				{Name: "uplink0", Hwaddr: "AA:BB:CC:DD:EE:02", Addresses: []string{"10.1.0.0/31"}, VRF: "cust"},
+			},
+			VLANs: []api.SystemNetworkVLAN{{Name: "uplink1", Parent: "mgmt", ID: 10, Addresses: []string{"10.1.1.0/31"}, VRF: "cust"}},
+			Loopbacks: []api.SystemNetworkLoopback{
+				{Name: "loopback", Addresses: []string{"10.255.0.11/32"}},
+				{Name: "cust-lo", Addresses: []string{"10.255.1.11/32", "2001:db8:c0::11/128"}, VRF: "cust"},
+			},
+			VRFs: []api.SystemNetworkVRF{{Name: "cust", Table: 100}},
+		}
+	}
+
+	cfg := newCfg()
+	require.NoError(t, ValidateNetworkConfiguration(context.TODO(), &cfg, false))
+
+	netdevs, err := generateNetdevFileContents(cfg)
+	require.NoError(t, err)
+
+	netdevContents := map[string]string{}
+	for _, netdev := range netdevs {
+		netdevContents[netdev.Name] = netdev.Contents
+	}
+
+	require.Equal(t, "[NetDev]\nName=cust\nKind=vrf\n\n[VRF]\nTable=100\n", netdevContents["09-cust.netdev"])
+
+	networks, err := generateNetworkFileContents(context.TODO(), cfg)
+	require.NoError(t, err)
+
+	contents := map[string]string{}
+	for _, network := range networks {
+		contents[network.Name] = network.Contents
+	}
+
+	require.Contains(t, contents["20-_vuplink0.network"], "[Network]\nVRF=cust\n")
+	require.NotContains(t, contents["20-_vmgmt.network"], "VRF=")
+	require.Contains(t, contents["22-uplink1.network"], "[Network]\nVRF=cust\n")
+	require.NotContains(t, contents["24-loopback.network"], "VRF=")
+	require.NotContains(t, contents["24-loopback.network"], "AddPrefixRoute=")
+	require.Equal(t, "[Match]\nName=cust-lo\n\n[Link]\nRequiredForOnline=no\n\n[Network]\nLinkLocalAddressing=no\nConfigureWithoutCarrier=yes\nVRF=cust\n\n[Address]\nAddress=10.255.1.11/32\nAddPrefixRoute=no\n\n[Address]\nAddress=2001:db8:c0::11/128\nAddPrefixRoute=no\n", contents["24-cust-lo.network"])
+	require.Equal(t, "[Match]\nName=cust\n\n[Link]\nRequiredForOnline=no\n\n[Network]\nLinkLocalAddressing=no\nConfigureWithoutCarrier=yes\n\n[Route]\nType=unreachable\nDestination=0.0.0.0/0\nTable=100\nMetric=4278198272\n\n[Route]\nType=unreachable\nDestination=::/0\nTable=100\nMetric=4278198272\n", contents["25-cust.network"])
+
+	// Each VRF gets the unreachable routes in its own table.
+	cfg.VRFs = append(cfg.VRFs, api.SystemNetworkVRF{Name: "other", Table: 200})
+	require.NoError(t, ValidateNetworkConfiguration(context.TODO(), &cfg, false))
+
+	networks, err = generateNetworkFileContents(context.TODO(), cfg)
+	require.NoError(t, err)
+
+	for _, network := range networks {
+		if network.Name == "25-other.network" {
+			require.Contains(t, network.Contents, "[Route]\nType=unreachable\nDestination=::/0\nTable=200\nMetric=4278198272\n")
+		}
+	}
+
+	// A VRF is a separate address space, so a loopback in it can use an address of the default VRF.
+	cfg = newCfg()
+	cfg.Loopbacks[1].Addresses = []string{"10.255.0.11/32"}
+	require.NoError(t, ValidateNetworkConfiguration(context.TODO(), &cfg, false))
+
+	// Bad configurations.
+	cfg = newCfg()
+	cfg.Interfaces[1].VRF = "missing"
+	require.EqualError(t, ValidateNetworkConfiguration(context.TODO(), &cfg, false), "interface 'uplink0' vrf 'missing' doesn't exist")
+
+	cfg = newCfg()
+	cfg.Loopbacks[1].VRF = "missing"
+	require.EqualError(t, ValidateNetworkConfiguration(context.TODO(), &cfg, false), "loopback 'cust-lo' vrf 'missing' doesn't exist")
+
+	cfg = newCfg()
+	cfg.Interfaces[0].VRF = "cust"
+	require.EqualError(t, ValidateNetworkConfiguration(context.TODO(), &cfg, false), "interface 'mgmt' with role 'management' cannot be in a vrf")
+
+	cfg = newCfg()
+	cfg.VRFs[0].Table = 254
+	require.EqualError(t, ValidateNetworkConfiguration(context.TODO(), &cfg, false), "vrf 0 table 254 is reserved")
+
+	cfg = newCfg()
+	cfg.VRFs[0].Table = 0
+	require.EqualError(t, ValidateNetworkConfiguration(context.TODO(), &cfg, false), "vrf 0 table 0 must be between 1 and 4294967295")
+
+	cfg = newCfg()
+	cfg.VRFs = append(cfg.VRFs, api.SystemNetworkVRF{Name: "other", Table: 100})
+	require.EqualError(t, ValidateNetworkConfiguration(context.TODO(), &cfg, false), "vrf 1 table 100 is already used by another vrf")
+
+	cfg = newCfg()
+	cfg.VRFs[0].Name = "uplink0"
+	require.EqualError(t, ValidateNetworkConfiguration(context.TODO(), &cfg, false), "duplicate interface/bond/vlan/wireguard/loopback/vrf name: uplink0")
+
+	cfg = newCfg()
+	cfg.Loopbacks = append(cfg.Loopbacks, api.SystemNetworkLoopback{Name: "cust-lo2", Addresses: []string{"10.255.1.11/32"}, VRF: "cust"})
+	require.EqualError(t, ValidateNetworkConfiguration(context.TODO(), &cfg, false), "loopback 2 address 0 '10.255.1.11/32' is a duplicate")
+}
+
+func TestVRFMembers(t *testing.T) {
+	t.Parallel()
+
+	newCfg := func() api.SystemNetworkConfig {
+		return api.SystemNetworkConfig{
+			Interfaces: []api.SystemNetworkInterface{
+				{Name: "mgmt", Hwaddr: "AA:BB:CC:DD:EE:01", Addresses: []string{"10.0.0.10/24"}, Roles: []string{"management", "cluster"}},
+			},
+			Bonds: []api.SystemNetworkBond{{
+				Name: "bond0", Mode: "active-backup", Members: []string{"AA:BB:CC:DD:EE:02", "AA:BB:CC:DD:EE:03"},
+				Addresses: []string{"10.2.0.2/24"}, Roles: []string{"instances"}, VRF: "cust",
+			}},
+			VLANs: []api.SystemNetworkVLAN{{Name: "c100", Parent: "bond0", ID: 100, Addresses: []string{"10.2.1.2/24"}, VRF: "cust"}},
+			Wireguard: []api.SystemNetworkWireguard{{
+				Name: "wg0", PrivateKey: "aGVsbG8gd29ybGQgaGVsbG8gd29ybGQgaGVsbG8gd28=", Port: 51820, Addresses: []string{"10.3.0.2/24"}, VRF: "cust",
+				Peers:  []api.SystemNetworkWireguardPeer{{PublicKey: "aGVsbG8gd29ybGQgaGVsbG8gd29ybGQgaGVsbG8gd28=", AllowedIPs: []string{"0.0.0.0/0"}, Endpoint: "10.0.0.1:51820"}},
+				Routes: []api.SystemNetworkRoute{{To: "0.0.0.0/0", Via: "10.3.0.1"}, {To: "10.4.0.0/16", Via: "10.3.0.1"}},
+			}},
+			VRFs: []api.SystemNetworkVRF{{Name: "cust", Table: 100}},
+		}
+	}
+
+	cfg := newCfg()
+	require.NoError(t, ValidateNetworkConfiguration(context.TODO(), &cfg, false))
+
+	netdevs, err := generateNetdevFileContents(cfg)
+	require.NoError(t, err)
+
+	netdevContents := map[string]string{}
+	for _, netdev := range netdevs {
+		netdevContents[netdev.Name] = netdev.Contents
+	}
+
+	// In a VRF, a WireGuard default route doesn't need the firewall mark.
+	require.NotContains(t, netdevContents["13-wg0.netdev"], "FirewallMark=")
+
+	networks, err := generateNetworkFileContents(context.TODO(), cfg)
+	require.NoError(t, err)
+
+	contents := map[string]string{}
+	for _, network := range networks {
+		contents[network.Name] = network.Contents
+	}
+
+	// The layer 3 device of the bond is in the VRF, the bond and its bridge aren't.
+	require.Contains(t, contents["21-_vbond0.network"], "[Network]\nVRF=cust\n")
+	require.NotContains(t, contents["21-bond0.network"], "VRF=")
+	require.NotContains(t, contents["21-_bbond0.network"], "VRF=")
+	require.Contains(t, contents["22-c100.network"], "[Network]\nVRF=cust\n")
+	require.Contains(t, contents["21-_vbond0.network"], "VLAN=c100\n")
+
+	// In a VRF, WireGuard routes go to the table of the VRF, without policy rules.
+	require.Contains(t, contents["23-wg0.network"], "[Network]\nVRF=cust\n")
+	require.Contains(t, contents["23-wg0.network"], "[Route]\nGateway=10.3.0.1\nDestination=0.0.0.0/0\n\n")
+	require.Contains(t, contents["23-wg0.network"], "[Route]\nGateway=10.3.0.1\nDestination=10.4.0.0/16\n")
+	require.NotContains(t, contents["23-wg0.network"], "Table=")
+	require.NotContains(t, contents["23-wg0.network"], "[RoutingPolicyRule]")
+
+	// Outside of a VRF, a WireGuard default route uses its own table and the firewall mark.
+	cfg.Wireguard[0].VRF = ""
+	require.NoError(t, ValidateNetworkConfiguration(context.TODO(), &cfg, false))
+
+	netdevs, err = generateNetdevFileContents(cfg)
+	require.NoError(t, err)
+
+	for _, netdev := range netdevs {
+		if netdev.Name == "13-wg0.netdev" {
+			require.Contains(t, netdev.Contents, "FirewallMark=51820")
+		}
+	}
+
+	networks, err = generateNetworkFileContents(context.TODO(), cfg)
+	require.NoError(t, err)
+
+	for _, network := range networks {
+		if network.Name == "23-wg0.network" {
+			require.NotContains(t, network.Contents, "VRF=")
+			require.Contains(t, network.Contents, "Table=51820\n")
+			require.Contains(t, network.Contents, "[RoutingPolicyRule]")
+		}
+	}
+
+	// Bad configurations.
+	cfg = newCfg()
+	cfg.Bonds[0].Roles = []string{"management"}
+	require.EqualError(t, ValidateNetworkConfiguration(context.TODO(), &cfg, false), "bond 'bond0' with role 'management' cannot be in a vrf")
+
+	cfg = newCfg()
+	cfg.Bonds[0].VRF = "missing"
+	require.EqualError(t, ValidateNetworkConfiguration(context.TODO(), &cfg, false), "bond 'bond0' vrf 'missing' doesn't exist")
+
+	cfg = newCfg()
+	cfg.Wireguard[0].VRF = "missing"
+	require.EqualError(t, ValidateNetworkConfiguration(context.TODO(), &cfg, false), "wireguard 'wg0' vrf 'missing' doesn't exist")
+
+	cfg = newCfg()
+	cfg.Wireguard[0].Roles = []string{"cluster"}
+	require.EqualError(t, ValidateNetworkConfiguration(context.TODO(), &cfg, false), "wireguard 'wg0' with role 'cluster' cannot be in a vrf")
 }

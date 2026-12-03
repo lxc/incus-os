@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"regexp"
 	"slices"
 	"strconv"
@@ -400,6 +401,136 @@ func validateName(name string) error {
 
 	if len(name) > 13 {
 		return errors.New("name '" + name + "' cannot be longer than 13 characters")
+	}
+
+	if name == "lo" {
+		return errors.New("name 'lo' is reserved for the loopback interface")
+	}
+
+	return nil
+}
+
+func validateLoopbacks(loopbacks []api.SystemNetworkLoopback) error {
+	// Each VRF is a separate address space, so only check for duplicates in the same VRF.
+	seen := map[string]map[netip.Prefix]bool{}
+
+	for index, loopback := range loopbacks {
+		err := validateName(loopback.Name)
+		if err != nil {
+			return fmt.Errorf("loopback %d %s", index, err.Error())
+		}
+
+		if len(loopback.Addresses) == 0 {
+			return fmt.Errorf("loopback %d has no addresses", index)
+		}
+
+		if seen[loopback.VRF] == nil {
+			seen[loopback.VRF] = map[netip.Prefix]bool{}
+		}
+
+		for addrIndex, address := range loopback.Addresses {
+			prefix, err := netip.ParsePrefix(address)
+			if err != nil {
+				return fmt.Errorf("loopback %d address %d invalid IP address '%s', must provide a CIDR mask", index, addrIndex, address)
+			}
+
+			if prefix.Bits() != prefix.Addr().BitLen() {
+				return fmt.Errorf("loopback %d address %d '%s' must be a /32 or /128", index, addrIndex, address)
+			}
+
+			if prefix.Addr().IsLoopback() || prefix.Addr().IsLinkLocalUnicast() {
+				return fmt.Errorf("loopback %d address %d '%s' is reserved", index, addrIndex, address)
+			}
+
+			if seen[loopback.VRF][prefix.Masked()] {
+				return fmt.Errorf("loopback %d address %d '%s' is a duplicate", index, addrIndex, address)
+			}
+
+			seen[loopback.VRF][prefix.Masked()] = true
+		}
+	}
+
+	return nil
+}
+
+func validateVRFs(cfg *api.SystemNetworkConfig) error {
+	tables := []int{}
+
+	for index, vrf := range cfg.VRFs {
+		err := validateName(vrf.Name)
+		if err != nil {
+			return fmt.Errorf("vrf %d %s", index, err.Error())
+		}
+
+		if vrf.Table < 1 || vrf.Table > 4294967295 {
+			return fmt.Errorf("vrf %d table %d must be between 1 and 4294967295", index, vrf.Table)
+		}
+
+		// The default, main and local tables, and the tables used for WireGuard default routes.
+		if vrf.Table == 253 || vrf.Table == 254 || vrf.Table == 255 || (vrf.Table >= wireguardBaseTable && vrf.Table < wireguardBaseTable+len(cfg.Wireguard)) {
+			return fmt.Errorf("vrf %d table %d is reserved", index, vrf.Table)
+		}
+
+		if slices.Contains(tables, vrf.Table) {
+			return fmt.Errorf("vrf %d table %d is already used by another vrf", index, vrf.Table)
+		}
+
+		tables = append(tables, vrf.Table)
+	}
+
+	// Check the VRF members.
+	checkMember := func(kind string, name string, vrf string, roles []string) error {
+		if vrf == "" {
+			return nil
+		}
+
+		if !slices.ContainsFunc(cfg.VRFs, func(v api.SystemNetworkVRF) bool { return v.Name == vrf }) {
+			return fmt.Errorf("%s '%s' vrf '%s' doesn't exist", kind, name, vrf)
+		}
+
+		// The host's own services (API, DNS, NTP, updates, clustering) run in the default VRF.
+		for _, role := range []string{api.SystemNetworkInterfaceRoleManagement, api.SystemNetworkInterfaceRoleCluster} {
+			if slices.Contains(roles, role) {
+				return fmt.Errorf("%s '%s' with role '%s' cannot be in a vrf", kind, name, role)
+			}
+		}
+
+		return nil
+	}
+
+	for _, iface := range cfg.Interfaces {
+		err := checkMember("interface", iface.Name, iface.VRF, iface.Roles)
+		if err != nil {
+			return err
+		}
+	}
+
+	for _, bond := range cfg.Bonds {
+		err := checkMember("bond", bond.Name, bond.VRF, bond.Roles)
+		if err != nil {
+			return err
+		}
+	}
+
+	for _, vlan := range cfg.VLANs {
+		err := checkMember("vlan", vlan.Name, vlan.VRF, vlan.Roles)
+		if err != nil {
+			return err
+		}
+	}
+
+	for _, wg := range cfg.Wireguard {
+		err := checkMember("wireguard", wg.Name, wg.VRF, wg.Roles)
+		if err != nil {
+			return err
+		}
+	}
+
+	for _, loopback := range cfg.Loopbacks {
+		err := checkMember("loopback", loopback.Name, loopback.VRF, nil)
+		if err != nil {
+			return err
+		}
 	}
 
 	return nil

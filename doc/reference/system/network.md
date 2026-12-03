@@ -56,6 +56,10 @@ The following top-level network configuration options can be set:
 
 * `wireguard`: Zero or more WireGuard interfaces that should be configured for the system.
 
+* `loopbacks`: Zero or more loopback interfaces, each with a name, `/32` and `/128` addresses and optionally a VRF.
+
+* `vrfs`: Zero or more VRFs (virtual routing and forwarding) that should be configured for the system.
+
 * `dns`: Optionally, configure custom DNS information for the system.
 
 * `proxy`: Optionally, configure a proxy for the system.
@@ -127,6 +131,69 @@ Interfaces and bonds accept two LLDP options, applied to the physical interface 
 When announcing itself, IncusOS sends its host name as the system name and the name of the interface or bond as the port description, so the switch shows which IncusOS interface a port connects to. Only enable announcements on trusted networks, as they identify the system to anything on the link.
 
 The neighbors seen on each interface and bond member are listed under `lldp` in the network state (`incus admin os system network show`), with the neighbor's system name and description, chassis and port IDs, port description, capabilities and port VLAN ID. They are also shown on the console, which helps find out which switch port a server is cabled to.
+
+### VRFs
+
+A VRF is a separate routing table with its own set of interfaces. Each entry of `vrfs` consists of:
+
+* `name`: The name of the VRF device.
+
+* `table`: The routing table of the VRF. Tables 253, 254 and 255 are reserved, as are the tables used for WireGuard default routes (starting at 51820).
+
+* `routes`: Zero or more routes in the table of the VRF that don't belong to a member (see [VRF routes](#vrf-routes)).
+
+* `default_vrf_routes`: Zero or more destinations, such as `10.255.1.0/24`, that the default VRF routes into the VRF.
+
+The name `default` is reserved for the default VRF.
+
+Interfaces, bonds, VLANs, WireGuard interfaces and loopbacks are put into a VRF by setting their `vrf` option to the name of the VRF. Their addresses and routes then belong to the VRF and its table.
+A VLAN doesn't have to be in the same VRF as its parent.
+
+A loopback in a VRF gives the VRF stable addresses, for example to announce them with BGP in the VRF.
+Each VRF has its own address space, so a loopback in a VRF can use the same addresses as a loopback in a different VRF.
+
+A WireGuard interface in a VRF connects the VRF to the peers through the tunnel. Only the tunnel side is in the VRF.
+The encrypted traffic to the peers, with the endpoints and the listen port, stays in the default VRF.
+
+Traffic received in a VRF can't reach the default VRF. Each VRF table gets an unreachable default route with the highest metric, so a lookup in a VRF never continues with the main table.
+While VRFs exist, IncusOS also looks up the local table right after the VRF tables (priority 1001 instead of 0), so the addresses of the default VRF aren't local to traffic in a VRF.
+
+Interfaces with the `management` or `cluster` role can't be in a VRF, as the services of IncusOS itself only run in the default VRF.
+Interfaces in a VRF also aren't picked when IncusOS automatically assigns the `management` role.
+
+Incus routed NICs can be put into a VRF with their `vrf` option. Unless `ipv4.host_tables` and `ipv6.host_tables` are set to the table of the VRF, Incus also adds the host routes of the NIC to the main table.
+When a VRF is removed or its table changed, IncusOS recreates the VRF device and Incus NICs have to be restarted to join it again.
+
+#### VRF routes
+
+Each entry of `routes` consists of:
+
+* `to`: The destination of the route, a network address with its prefix length, such as `10.20.0.0/16`.
+
+* `type`: `blackhole`, `unreachable` or `prohibit`. The VRF drops the traffic to the destination. A `blackhole` route drops it silently, the other types send an ICMP error. Use such a route, for example, to give BGP an aggregate to announce from the VRF.
+
+* `vrf`: The VRF in which the lookup of the destination continues, or `default` for the default VRF. This leaks the destination from that VRF into this VRF.
+
+A route has either a `type` or a `vrf`.
+
+A route leak only works in one direction. For the return traffic, add a route with the source addresses to the other VRF. For the default VRF, add the source addresses to `default_vrf_routes`.
+
+In the table of the VRF, a route to the default VRF is a `throw` route. The lookup then continues as in the default VRF, with the main table. A more specific route of the VRF still has priority.
+A route to another VRF goes through the device of the other VRF. The kernel then looks up the destination again in the table of the other VRF.
+
+The firewall of IncusOS drops traffic routed from one IncusOS interface to another, also between VRFs. A route leak is thus for the traffic of IncusOS itself in a VRF, such as BGP, and for Incus instances, such as routed NICs in a VRF.
+
+#### VRFs and OVN
+
+OVN doesn't use the VRFs of IncusOS. It does its own routing in Open vSwitch. Keep these limits in mind:
+
+* The bridge of an OVN uplink network works at layer 2. If its interface is in a VRF, only the addresses of IncusOS itself on that interface are in the VRF. OVN routers and instances on the bridge aren't affected.
+
+* Keep the OVN tunnel address (`tunnel_address` of the OVN service) and the network that carries the tunnels in the default VRF. Open vSwitch selects the outgoing interface of the tunnels from the main routing table.
+
+* The BGP server of Incus (`core.bgp_address`) runs in the default VRF. The BGP peers of an OVN uplink network must be reachable in the default VRF.
+
+* OVN can also create VRFs itself for its dynamic routing. These VRFs aren't part of the IncusOS configuration. Don't use their routing tables for IncusOS VRFs.
 
 ### `required_for_online` values
 
@@ -211,6 +278,82 @@ config:
 ```
 
 This generates a `GatewayOnLink=yes` route for `systemd-networkd`.
+
+#### Loopback addresses
+
+Configure stable addresses that don't belong to any uplink, for example to announce them with BGP:
+
+```yaml
+config:
+  loopbacks:
+  - name: "loopback"
+    addresses:
+    - "10.255.0.11/32"
+    - "2001:db8:b00b::11/128"
+  - name: "anycast"
+    addresses:
+    - "192.0.2.53/32"
+```
+
+Each loopback is a dummy interface with the given name. Its addresses are local to the system on every interface, as with `lo`.
+They aren't put on `lo` itself, as `systemd-resolved` doesn't send DNS queries while the only routable addresses are on `lo`.
+Loopback names share the namespace of interfaces, bonds, VLANs and WireGuard interfaces, and `lo` can't be used.
+Set the `vrf` option of a loopback to put it into a VRF.
+
+#### VRF
+
+Keep a fabric uplink in the default VRF, and put a VLAN on it, a second uplink and a loopback into the `cust` VRF:
+
+```yaml
+config:
+  vrfs:
+  - name: "cust"
+    table: 100
+
+  loopbacks:
+  - name: "cust-lo"
+    vrf: "cust"
+    addresses:
+    - "10.255.1.11/32"
+    - "2001:db8:c0::11/128"
+
+  interfaces:
+  - name: "uplink0"
+    hwaddr: "enp5s0"
+    addresses:
+    - "10.1.0.1/31"
+  - name: "uplink1"
+    hwaddr: "enp6s0"
+    addresses:
+    - "10.1.1.1/31"
+    vrf: "cust"
+
+  vlans:
+  - name: "c0"
+    parent: "uplink0"
+    id: 100
+    addresses:
+    - "10.1.2.1/31"
+    vrf: "cust"
+```
+
+#### Routes in a VRF
+
+Drop the unused part of an aggregate in the `cust` VRF, and let `cust` reach a DNS server in the default VRF. The default VRF routes the replies to the loopback of `cust`:
+
+```yaml
+config:
+  vrfs:
+  - name: "cust"
+    table: 100
+    routes:
+    - to: "10.20.0.0/16"
+      type: "blackhole"
+    - to: "192.0.2.53/32"
+      vrf: "default"
+    default_vrf_routes:
+    - "10.255.1.11/32"
+```
 
 #### Automatic roll back of network configuration
 
@@ -364,6 +507,7 @@ WireGuard interfaces default to an MTU of 1280, the lowest value supported by IP
 For other networks, subtract 60 from the network MTU when peers are reached over IPv4 and 80 when they are reached over IPv6. If some peers may be reached over either, use the IPv6 value.
 
 A default route (`0.0.0.0/0` or `::/0`) can be set on a WireGuard interface to send all traffic through the tunnel. IncusOS then uses policy routing to keep the tunnel's own traffic to its peers on the regular routes, and more specific routes on other interfaces remain in use.
+In a VRF, the default route goes to the table of the VRF and policy routing isn't necessary, as the tunnel's own traffic stays in the default VRF.
 
 #### DNS, NTP, Timezone
 
