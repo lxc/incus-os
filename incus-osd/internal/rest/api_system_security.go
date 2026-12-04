@@ -108,7 +108,7 @@ func (s *Server) apiSystemSecurity(w http.ResponseWriter, r *http.Request) {
 		s.state.System.Security.State.SecureBootPendingEnrollment = secureboot.PendingEnrollment(s.state)
 
 		// Get TPM status.
-		s.state.System.Security.State.TPMStatus, err = secureboot.TPMStatus()
+		s.state.System.Security.State.TPMStatus, err = secureboot.TPMStatus(s.state)
 		if err != nil {
 			_ = response.InternalError(err).Render(w)
 

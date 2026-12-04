@@ -595,7 +595,7 @@ func applyUpdate(ctx context.Context, s *state.State, t *tui.TUI, update provide
 		// Record the state of auto-unlocked LUKS devices. With some TPMs this can be slow, so cache the
 		// result after applying an OS update rather than needing to determine it each time a request
 		// arrives via the API.
-		s.System.Security.State.EncryptedVolumes, err = systemd.ListEncryptedVolumes(ctx)
+		s.System.Security.State.EncryptedVolumes, err = systemd.ListEncryptedVolumes(ctx, s)
 		if err != nil {
 			return "", err
 		}

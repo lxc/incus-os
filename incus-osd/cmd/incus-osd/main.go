@@ -676,7 +676,7 @@ func startup(ctx context.Context, s *state.State) error { //nolint:revive
 
 	// Record the state of auto-unlocked LUKS devices. With some TPMs this can be slow, so cache the
 	// result at startup rather than needing to determine it each time a request arrives via the API.
-	s.System.Security.State.EncryptedVolumes, err = systemd.ListEncryptedVolumes(ctx)
+	s.System.Security.State.EncryptedVolumes, err = systemd.ListEncryptedVolumes(ctx, s)
 	if err != nil {
 		return err
 	}
