@@ -2,6 +2,7 @@
 Description=Display early boot message
 Before=boot.mount
 DefaultDependencies=no
+OnFailure=emergency.target
 
 [Service]
 Type=oneshot

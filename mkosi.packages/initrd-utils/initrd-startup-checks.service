@@ -4,6 +4,7 @@ After=boot.mount veritysetup-pre.target
 Wants=boot.mount
 Before=veritysetup.target
 DefaultDependencies=no
+OnFailure=emergency.target
 ConditionPathExists=!/boot/swtpm/
 
 [Service]

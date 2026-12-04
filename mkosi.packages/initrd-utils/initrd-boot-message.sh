@@ -17,6 +17,7 @@ if [ "$RAM" -lt 1048576 ]; then
         echo "\033[31m$NAME cannot run with less than 1GiB of RAM.\033[0m" > "$TTY" || true
     done
     sleep 3600
+    exit 1
 fi
 
 # Check if SecureBoot is enabled
@@ -35,6 +36,7 @@ if [ -e /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8
                     echo "\033[31m$NAME cannot boot while SecureBoot is in Audit Mode.\033[0m" > "$TTY" || true
                 done
                 sleep 3600
+                exit 1
             fi
         fi
     fi
@@ -50,6 +52,7 @@ else
         echo "\033[31mUnable to determine SecureBoot state. $NAME will only boot on UEFI systems.\033[0m" > "$TTY" || true
     done
     sleep 3600
+    exit 1
 fi
 
 # Check if a v2.0 TPM is present
@@ -61,6 +64,7 @@ if [ -e /sys/class/tpm/tpm0/tpm_version_major ]; then
             echo "\033[31mDetected an unsupported v1.2 TPM; $NAME requires a v2.0 TPM. Please upgrade the TPM or disable it in the system's firmware and configure $NAME to use swtpm.\033[0m" > "$TTY" || true
         done
         sleep 3600
+        exit 1
     fi
 else
     for TTY in $TTYS; do
@@ -75,4 +79,5 @@ if $SECURE_BOOT_DISABLED && $TPM_MISSING; then
         echo "\033[31m$NAME cannot boot if SecureBoot is disabled and no physical TPM is present.\033[0m" > "$TTY" || true
     done
     sleep 3600
+    exit 1
 fi

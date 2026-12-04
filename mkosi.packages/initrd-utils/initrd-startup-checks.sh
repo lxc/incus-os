@@ -10,5 +10,6 @@ if [ -e /sys/class/tpm/tpm0/tpm_version_major ]; then
             echo "\033[31m$NAME failed to verify PE binaries: $peBinaryStatus\033[0m" > "$TTY" || true
         done
         sleep 3600
+        exit 1
     fi
 fi
