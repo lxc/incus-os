@@ -15,3 +15,6 @@ systemctl enable --now ceph-mgr@{{.INST_NAME}}.service
 systemctl enable --now ceph-mds@{{.INST_NAME}}.service
 systemctl enable --now ceph-rbd-mirror@rbd-mirror.{{.INST_NAME}}.service
 systemctl enable --now ceph-radosgw@rgw.{{.INST_NAME}}.service
+
+# Have clusters predating aes256k use it for new keys (fails until all monitors are refreshed)
+ceph mon set auth_preferred_cipher aes256k || true
