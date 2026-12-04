@@ -32,6 +32,15 @@ For changes to the certificate authorities to be effective, all applications mus
 This is best achieved by doing a full system restart following changes to the setting.
 ```
 
+## TPM status
+
+The `tpm_status` field in the output of `incus admin os system security show` reports one of
+
+* `ok`: The TPM state matches the Secure Boot configuration
+* `pending reboot`: A Secure Boot update was applied since the system booted and takes effect on the next reboot
+* `pcr mismatch`: The TPM state doesn't match the Secure Boot configuration for another reason
+* `swtpm`: The system relies on a `swtpm`-backed TPM
+
 ## Resetting TPM bindings
 
 If IncusOS fails to automatically unlock the main system drive, after booting using a recovery key, it is possible to forcefully reset the TPM bindings:
