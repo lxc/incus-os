@@ -95,6 +95,22 @@ func PendingEnrollment(s *state.State) *api.SystemSecuritySecureBootEnrollment {
 	}
 }
 
+// pendingUpdateMatches checks if the PCR7 value is the one expected from an update applied during the current boot.
+func pendingUpdateMatches(s *state.State, pcr7 []byte) (bool, error) {
+	pending := s.SecureBoot.Pending
+
+	if pending.Variable == "" || pending.Dropped {
+		return false, nil
+	}
+
+	bootID, err := currentBootID()
+	if err != nil {
+		return false, err
+	}
+
+	return pending.BootID == bootID && pending.ExpectedPCR7 == hex.EncodeToString(pcr7), nil
+}
+
 // newPendingUpdate describes a signed EFI variable update and makes its certificate available on the ESP.
 func newPendingUpdate(varName string, fingerprint []byte, authContents []byte) (*state.SecureBootPending, error) {
 	certList, err := parseAuthCertificates(authContents)

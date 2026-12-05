@@ -11,10 +11,11 @@ import (
 	"github.com/google/go-eventlog/tcg"
 
 	"github.com/lxc/incus-os/incus-osd/api"
+	"github.com/lxc/incus-os/incus-osd/internal/state"
 )
 
 // TPMStatus returns basic information about the status of the TPM.
-func TPMStatus() (api.TPMStatus, error) {
+func TPMStatus(s *state.State) (api.TPMStatus, error) {
 	eventLog, err := GetValidatedTPMEventLog()
 	if err != nil {
 		return "", err
@@ -31,6 +32,16 @@ func TPMStatus() (api.TPMStatus, error) {
 	}
 
 	if !bytes.Equal(computedPCR, actualPCR) {
+		// A Secure Boot update applied since boot explains the mismatch.
+		pendingReboot, err := pendingUpdateMatches(s, computedPCR)
+		if err != nil {
+			return "", err
+		}
+
+		if pendingReboot {
+			return api.TPMStatusPendingReboot, nil
+		}
+
 		// TPM reports a PCR7 mismatch.
 		return api.TPMStatusPCRMismatch, nil
 	}

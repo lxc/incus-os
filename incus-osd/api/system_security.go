@@ -5,9 +5,10 @@ type TPMStatus string
 
 // Define constants used to report the state of the system's TPM.
 const (
-	TPMStatusOK          TPMStatus = "ok"
-	TPMStatusPCRMismatch TPMStatus = "pcr mismatch"
-	TPMStatusSWTPM       TPMStatus = "swtpm"
+	TPMStatusOK            TPMStatus = "ok"
+	TPMStatusPCRMismatch   TPMStatus = "pcr mismatch"
+	TPMStatusPendingReboot TPMStatus = "pending reboot"
+	TPMStatusSWTPM         TPMStatus = "swtpm"
 )
 
 // SystemSecurityState holds information about the current security state.

@@ -200,7 +200,7 @@ func WipeAllRecoveryKeys(ctx context.Context, name string, volume string) error 
 }
 
 // ListEncryptedVolumes returns a list of each encrypted volume and its status.
-func ListEncryptedVolumes(ctx context.Context) ([]api.SystemSecurityEncryptedVolume, error) {
+func ListEncryptedVolumes(ctx context.Context, s *state.State) ([]api.SystemSecurityEncryptedVolume, error) {
 	ret := []api.SystemSecurityEncryptedVolume{}
 
 	// Get the LUKS partitions.
@@ -229,13 +229,13 @@ func ListEncryptedVolumes(ctx context.Context) ([]api.SystemSecurityEncryptedVol
 
 		// Second, test if we can auto-unlock with the current TPM state.
 		if !tpmStateIsGood {
-			tpmStatus, err := secureboot.TPMStatus()
+			tpmStatus, err := secureboot.TPMStatus(s)
 			if err != nil {
 				return ret, err
 			}
 
 			// Do we have a PCR mismatch on the TPM? If so, assume we can unlock with the TPM upon reboot.
-			if tpmStatus == api.TPMStatusPCRMismatch {
+			if tpmStatus == api.TPMStatusPCRMismatch || tpmStatus == api.TPMStatusPendingReboot {
 				ret = append(ret, api.SystemSecurityEncryptedVolume{
 					Volume: volumeName,
 					State:  "unlocked (TPM; PCR update pending)",
