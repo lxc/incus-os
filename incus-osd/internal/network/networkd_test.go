@@ -1148,3 +1148,76 @@ func TestDecodeLLDPCapabilities(t *testing.T) {
 	require.Equal(t, []string{"other", "station"}, decodeLLDPCapabilities(0x81))
 	require.Equal(t, []string{"bridge", "router", "c-vlan", "tpmr"}, decodeLLDPCapabilities(0x514))
 }
+
+func TestCapMTU(t *testing.T) {
+	t.Parallel()
+
+	// Without a higher configured MTU, the device MTU stays at 9000 or below.
+	require.Equal(t, 9000, capMTU(9216, 0))
+	require.Equal(t, 9000, capMTU(9216, 1500))
+	require.Equal(t, 1500, capMTU(1500, 0))
+
+	// A configured MTU above 9000 raises the limit, up to the device maximum.
+	require.Equal(t, 9100, capMTU(9216, 9100))
+	require.Equal(t, 9216, capMTU(9216, 9600))
+}
+
+func TestMTUAbove9000(t *testing.T) {
+	t.Parallel()
+
+	require.NoError(t, validateMTU(9216))
+	require.NoError(t, validateMTU(16384))
+	require.Error(t, validateMTU(16385))
+
+	networkCfg := api.SystemNetworkConfig{
+		Interfaces: []api.SystemNetworkInterface{
+			{
+				Name:   "eno1",
+				Hwaddr: "aa:bb:cc:dd:ee:01",
+				MTU:    9100,
+			},
+		},
+		Bonds: []api.SystemNetworkBond{
+			{
+				Name:    "uplink",
+				Mode:    "802.3ad",
+				Members: []string{"aa:bb:cc:dd:ee:02"},
+				MTU:     9200,
+			},
+		},
+		VLANs: []api.SystemNetworkVLAN{
+			{
+				Name:   "underlay",
+				Parent: "uplink",
+				ID:     10,
+				MTU:    9200,
+			},
+		},
+	}
+
+	links, err := generateLinkFileContents(context.TODO(), networkCfg)
+	require.NoError(t, err)
+	require.Len(t, links, 2)
+	require.Contains(t, links[0].Contents, "\nMTUBytes=9100\n")
+	require.Contains(t, links[1].Contents, "\nMTUBytes=9200\n")
+
+	cfgs, err := generateNetworkFileContents(context.TODO(), networkCfg)
+	require.NoError(t, err)
+
+	contents := map[string]string{}
+	for _, cfg := range cfgs {
+		contents[cfg.Name] = cfg.Contents
+	}
+
+	// The interface, its bridge and the physical device all use the configured MTU.
+	require.Contains(t, contents["20-_veno1.network"], "\nMTUBytes=9100\n")
+	require.Contains(t, contents["20-_paabbccddee01.network"], "\nMTUBytes=9100\n")
+	require.Contains(t, contents["20-eno1.network"], "\nMTUBytes=9100\n")
+
+	// The bond, its devices and the VLAN on top of it use the configured MTU.
+	require.Contains(t, contents["21-_vuplink.network"], "\nMTUBytes=9200\n")
+	require.Contains(t, contents["21-_buplink-dev0.network"], "\nMTUBytes=9200\n")
+	require.Contains(t, contents["21-_buplink.network"], "\nMTUBytes=9200\n")
+	require.Contains(t, contents["21-uplink.network"], "\nMTUBytes=9200\n")
+	require.Contains(t, contents["22-underlay.network"], "\nMTUBytes=9200\n")
+}
