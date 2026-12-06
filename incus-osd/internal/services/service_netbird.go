@@ -118,18 +118,12 @@ func (n *Netbird) configure(ctx context.Context) error {
 		n.state.Services.Netbird.Config.SetupKey,
 		"--management-url",
 		n.state.Services.Netbird.Config.ManagementURL,
-		"--admin-url",
-		n.state.Services.Netbird.Config.AdminURL,
 		"--dns-resolver-address",
 		n.state.Services.Netbird.Config.DNSResolverAddress,
 		"--external-ip-map",
 		strings.Join(n.state.Services.Netbird.Config.ExternalIPMap, ","),
 		"--extra-dns-labels",
 		strings.Join(n.state.Services.Netbird.Config.ExtraDNSLabels, ","),
-	}
-
-	if n.state.Services.Netbird.Config.Anonymize {
-		args = append(args, "--anonymize")
 	}
 
 	if n.state.Services.Netbird.Config.BlockInbound {
