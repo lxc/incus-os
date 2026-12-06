@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -34,6 +35,8 @@ var cephDockerImage = "ceph/ceph:v20"
 var cephControlContainerNames = []string{"ceph-central01", "ceph-central02", "ceph-central03"}
 
 var projectName = "internal"
+
+var deviceClassRegexp = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 
 type shTemplate struct {
 	DEVICE_CLASS string //nolint:revive
@@ -305,9 +308,15 @@ func InitializeCephCluster(ctx context.Context, config map[string]string) error 
 //
 // Configuration fields:
 //
-//	device_id -- The ID of the raw device that should be used by the OSD. Will be LUKS
-//	             encrypted if not already encrypted prior to use.
+//	device_id    -- The ID of the raw device that should be used by the OSD. Will be LUKS
+//	                encrypted if not already encrypted prior to use.
+//	device_class -- Optional; the Ceph device class to use rather than the detected one.
 func AddOSD(ctx context.Context, config map[string]string) error {
+	// Validate the class before touching the drive.
+	if config["device_class"] != "" && !deviceClassRegexp.MatchString(config["device_class"]) {
+		return errors.New("invalid device class '" + config["device_class"] + "'")
+	}
+
 	incusClient, err := incus.ConnectIncusUnixWithContext(ctx, "", nil)
 	if err != nil {
 		return err
@@ -327,6 +336,10 @@ func AddOSD(ctx context.Context, config map[string]string) error {
 	encryptedDeviceID, deviceClass, err := ensureDeviceIsEncrypted(ctx, config["device_id"])
 	if err != nil {
 		return err
+	}
+
+	if config["device_class"] != "" {
+		deviceClass = config["device_class"]
 	}
 
 	//

@@ -194,12 +194,41 @@ func unlockDrive(ctx context.Context, devPath string) error {
 		return nil
 	}
 
-	_, err = subprocess.RunCommandContext(ctx, "cryptsetup", "open", "--type=luks", "-d", keyfilePath, devPath, "luks-"+devName)
+	args := []string{"open", "--type=luks", "--allow-discards", "-d", keyfilePath}
+
+	// The dm-crypt work queues only add latency on solid state drives.
+	if !isRotational(devPath) {
+		args = append(args, "--perf-no_read_workqueue", "--perf-no_write_workqueue")
+	}
+
+	args = append(args, devPath, "luks-"+devName)
+
+	_, err = subprocess.RunCommandContext(ctx, "cryptsetup", args...)
 	if err != nil {
 		return err
 	}
 
 	return nil
+}
+
+// isRotational reports whether a drive is rotational, assuming so when it can't be determined.
+func isRotational(devPath string) bool {
+	realPath, err := filepath.EvalSymlinks(devPath)
+	if err != nil {
+		return true
+	}
+
+	sysPath := "/sys/class/block/" + filepath.Base(realPath)
+
+	// Partitions use the queue of their parent drive.
+	for _, queuePath := range []string{sysPath + "/queue/rotational", sysPath + "/../queue/rotational"} {
+		rotational, err := os.ReadFile(queuePath)
+		if err == nil {
+			return strings.TrimSpace(string(rotational)) != "0"
+		}
+	}
+
+	return true
 }
 
 func lockDrive(ctx context.Context, devPath string) error {
