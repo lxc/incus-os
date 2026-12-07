@@ -517,7 +517,7 @@ func validateFirewall(rules []api.SystemNetworkFirewallRule) error {
 }
 
 func validateMTU(mtu int) error {
-	if mtu < 0 || mtu > 9000 {
+	if mtu < 0 || mtu > maxAllowedMTU {
 		return errors.New("MTU out of range")
 	}
 

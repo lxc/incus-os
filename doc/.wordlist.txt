@@ -175,6 +175,7 @@ VLAN
 VLANs
 VMware
 VPN
+VXLAN
 vSphere
 WireGuard
 WWN

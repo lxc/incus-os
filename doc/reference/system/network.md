@@ -112,6 +112,14 @@ On top of its `mode` and `members`, a bond accepts an `options` field to tune it
 
 The bridge created on top of an interface or bond only lets through traffic without a VLAN tag and the VLANs defined on top of it. Additional VLAN IDs can be allowed by listing them in the `vlan_tags` option of the interface or bond, making them available to instances attached to the bridge.
 
+### MTU
+
+Interfaces, bonds, VLANs and WireGuard interfaces accept an `mtu` option of up to 16384. If not specified, it defaults to 1500, or 1280 for WireGuard. IncusOS lowers the value to what the hardware supports.
+
+The physical devices and the bridge of an interface or bond run at the maximum MTU of the hardware, up to 9000. This lets instances on the bridge use jumbo frames. If the interface or bond has an `mtu` above 9000, that value replaces the 9000 limit. Use this for networks that carry encapsulated traffic, such as a VXLAN underlay, where the encapsulation adds 50 bytes or more to each frame.
+
+A VLAN runs on top of its parent interface or bond, so its MTU cannot be higher than the `mtu` of the parent. For a VLAN with an `mtu` above 1500, also set at least that `mtu` on the parent.
+
 ### Strict hardware address filtering
 
 Interfaces accept a `strict_hwaddr` option. If `true`, IncusOS only lets traffic using the interface's own hardware address go out through the physical device. This is useful on networks that don't tolerate additional hardware addresses on a port, but it prevents instances bridged to that interface from reaching the network.
