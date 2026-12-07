@@ -96,6 +96,12 @@ func (*bird) IsRunning(ctx context.Context) bool {
 	return systemd.IsActive(ctx, "bird.service")
 }
 
+// ProvidesNetworking reports that BIRD provides network connectivity, as on a host that
+// only learns its routes through BGP.
+func (*bird) ProvidesNetworking() bool {
+	return true
+}
+
 func (*bird) Name() string {
 	return "bird"
 }

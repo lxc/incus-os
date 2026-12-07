@@ -143,6 +143,12 @@ func (*common) Start(_ context.Context) error {
 	return nil
 }
 
+// ProvidesNetworking reports if the application provides network connectivity, such as a
+// routing daemon, and so must be started before the system waits for network services.
+func (*common) ProvidesNetworking() bool {
+	return false
+}
+
 // StartupWeight defines a non-primary application's startup weight.
 // Negative values will cause the application to start before the primary,
 // while positive values will be started after. An application with a

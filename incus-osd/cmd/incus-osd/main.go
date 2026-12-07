@@ -736,6 +736,18 @@ func startup(ctx context.Context, s *state.State) error { //nolint:revive
 		return err
 	}
 
+	// Start applications that provide networking, such as BIRD on a host that only learns its
+	// routes through BGP, so DNS, NTP and the provider can be reached before anything else starts.
+	startNetworkingApplications(ctx, s)
+
+	// Wait for network services and refresh the provider registration.
+	err = network.WaitForServices(ctx, s.System.Network.Config, 30*time.Second, true)
+	if err != nil {
+		return err
+	}
+
+	network.RefreshProvider(s, providers.Notify, delayInitialUpdateCheck) //nolint:contextcheck // The refresh runs in the background.
+
 	// Apply the services seed configuration (if present) on first boot.
 	if !s.ServicesSeedApplied {
 		servicesSeed, err := seed.GetServices(ctx)
@@ -1332,8 +1344,9 @@ func startApplications(ctx context.Context, s *state.State) error {
 	})
 
 	// Start non-primary applications that should be started before the primary application.
+	// Applications that provide networking have already been started.
 	for _, app := range apps {
-		if app.IsPrimary() || app.StartupWeight() > 0 {
+		if app.IsPrimary() || app.StartupWeight() > 0 || app.ProvidesNetworking() {
 			continue
 		}
 
@@ -1366,7 +1379,7 @@ func startApplications(ctx context.Context, s *state.State) error {
 
 	// Start non-primary applications that should be started after the primary application.
 	for _, app := range apps {
-		if app.IsPrimary() || app.StartupWeight() < 0 {
+		if app.IsPrimary() || app.StartupWeight() < 0 || app.ProvidesNetworking() {
 			continue
 		}
 
@@ -1378,4 +1391,26 @@ func startApplications(ctx context.Context, s *state.State) error {
 	}
 
 	return nil
+}
+
+// startNetworkingApplications starts the installed applications that provide networking. A failure
+// is only logged, as the system may still be reachable without them.
+func startNetworkingApplications(ctx context.Context, s *state.State) {
+	apps, err := applications.GetInstalled(ctx, s)
+	if err != nil {
+		slog.ErrorContext(ctx, "Failed to list installed applications", "err", err)
+
+		return
+	}
+
+	for _, app := range apps {
+		if !app.ProvidesNetworking() {
+			continue
+		}
+
+		err := applications.StartInitialize(ctx, s, app.Name())
+		if err != nil {
+			slog.ErrorContext(ctx, err.Error())
+		}
+	}
 }

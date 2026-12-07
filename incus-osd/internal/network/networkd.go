@@ -196,36 +196,13 @@ func ApplyNetworkConfiguration(ctx context.Context, s *state.State, networkCfg *
 		return err
 	}
 
-	// Wait for network services (currently DNS and NTP) to become available unless
-	// IgnoreServiceChecks is set to true in the network configuration.
-	if !networkCfg.IgnoreServiceChecks {
-		// Wait for DNS to be functional.
-		err := waitForDNS(ctx, timeout)
-		if err != nil {
-			if !isDaemonStartup {
-				return err
-			}
-
-			slog.WarnContext(ctx, "DNS check failed, system may have trouble resolving hostnames")
-		}
-
-		// (Re)start NTP time synchronization. Since we might be overriding the default fallback NTP servers,
-		// the service is disabled by default and only started once we have performed the network (re)configuration.
-		err = systemd.RestartUnit(ctx, "systemd-timesyncd")
+	// At daemon startup, the caller waits for network services and refreshes the provider
+	// registration itself, once any application that provides networking has started.
+	if !isDaemonStartup {
+		err = WaitForServices(ctx, networkCfg, timeout, false)
 		if err != nil {
 			return err
 		}
-
-		// Wait up to 30 seconds for NTP synchronization, but don't fail if it doesn't happen.
-		err = waitForSystemdTimesyncd(ctx, 30*time.Second)
-		if err != nil {
-			slog.WarnContext(ctx, "systemd-timesyncd failed to perform NTP synchronization, system time may be incorrect")
-		}
-	} else {
-		slog.WarnContext(ctx, "IgnoreServiceChecks is set to true, not waiting for DNS and NTP before continuing system boot")
-
-		// Attempt to start NTP time synchronization, but ignore any error.
-		_ = systemd.StartUnit(ctx, "systemd-timesyncd")
 	}
 
 	// Refresh the state struct.
@@ -234,23 +211,8 @@ func ApplyNetworkConfiguration(ctx context.Context, s *state.State, networkCfg *
 		return err
 	}
 
-	// Refresh registration, delaying by 30 seconds if needed to allow the provider to become available,
-	// such as when IncusOS is self-hosting Operations Center.
-	if refresh != nil {
-		// #nosec G118
-		go func() { //nolint:contextcheck
-			if delayRefreshCheck {
-				time.Sleep(30 * time.Second)
-			}
-
-			ctx, ctxCancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer ctxCancel()
-
-			err := refresh(ctx, s, ocapi.ServerSelfUpdateCauseNetworkConfigChanged)
-			if err != nil {
-				slog.WarnContext(ctx, "Failed to refresh provider registration", "err", err)
-			}
-		}()
+	if !isDaemonStartup {
+		RefreshProvider(s, refresh, delayRefreshCheck) //nolint:contextcheck // The refresh outlives the request, as before.
 	}
 
 	return nil
@@ -1518,6 +1480,67 @@ func applyRoutingSysctls(ctx context.Context, networkCfg *api.SystemNetworkConfi
 	slog.InfoContext(ctx, "Enabled routing")
 
 	return nil
+}
+
+// WaitForServices waits for network services (currently DNS and NTP) to become available, unless
+// IgnoreServiceChecks is set in the network configuration. At daemon startup, a failed DNS check
+// is only logged.
+func WaitForServices(ctx context.Context, networkCfg *api.SystemNetworkConfig, timeout time.Duration, isDaemonStartup bool) error {
+	// Wait for network services (currently DNS and NTP) to become available unless
+	// IgnoreServiceChecks is set to true in the network configuration.
+	if !networkCfg.IgnoreServiceChecks {
+		// Wait for DNS to be functional.
+		err := waitForDNS(ctx, timeout)
+		if err != nil {
+			if !isDaemonStartup {
+				return err
+			}
+
+			slog.WarnContext(ctx, "DNS check failed, system may have trouble resolving hostnames")
+		}
+
+		// (Re)start NTP time synchronization. Since we might be overriding the default fallback NTP servers,
+		// the service is disabled by default and only started once we have performed the network (re)configuration.
+		err = systemd.RestartUnit(ctx, "systemd-timesyncd")
+		if err != nil {
+			return err
+		}
+
+		// Wait up to 30 seconds for NTP synchronization, but don't fail if it doesn't happen.
+		err = waitForSystemdTimesyncd(ctx, 30*time.Second)
+		if err != nil {
+			slog.WarnContext(ctx, "systemd-timesyncd failed to perform NTP synchronization, system time may be incorrect")
+		}
+	} else {
+		slog.WarnContext(ctx, "IgnoreServiceChecks is set to true, not waiting for DNS and NTP before continuing system boot")
+
+		// Attempt to start NTP time synchronization, but ignore any error.
+		_ = systemd.StartUnit(ctx, "systemd-timesyncd")
+	}
+
+	return nil
+}
+
+// RefreshProvider refreshes the provider registration in the background.
+func RefreshProvider(s *state.State, refresh func(context.Context, *state.State, ocapi.ServerSelfUpdateCause) error, delayRefreshCheck bool) {
+	// Refresh registration, delaying by 30 seconds if needed to allow the provider to become available,
+	// such as when IncusOS is self-hosting Operations Center.
+	if refresh != nil {
+		// #nosec G118
+		go func() { //nolint:contextcheck
+			if delayRefreshCheck {
+				time.Sleep(30 * time.Second)
+			}
+
+			ctx, ctxCancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer ctxCancel()
+
+			err := refresh(ctx, s, ocapi.ServerSelfUpdateCauseNetworkConfigChanged)
+			if err != nil {
+				slog.WarnContext(ctx, "Failed to refresh provider registration", "err", err)
+			}
+		}()
+	}
 }
 
 // waitForUdevInterfaceRename waits up to a provided timeout for udev to pickup and process
