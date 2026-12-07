@@ -1001,6 +1001,13 @@ definitions:
                 x-go-name: Loopbacks
             proxy:
                 $ref: '#/definitions/SystemNetworkProxy'
+            routing:
+                description: |-
+                    If true, the host routes traffic for its instances, as when it announces routed
+                    instance addresses with BGP. This turns on IPv4 and IPv6 forwarding, loose reverse
+                    path filtering and layer 4 ECMP hashing. Turning it off again requires a reboot.
+                type: boolean
+                x-go-name: Routing
             time:
                 $ref: '#/definitions/SystemNetworkTime'
             vlans:

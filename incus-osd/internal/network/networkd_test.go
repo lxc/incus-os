@@ -1764,3 +1764,10 @@ func TestVXLANUnderlayConfig(t *testing.T) {
 	cfg.Interfaces[1].VRF = "cust"
 	require.EqualError(t, ValidateNetworkConfiguration(context.TODO(), &cfg, false), "interface 'uplink0' with role 'underlay' cannot be in a vrf")
 }
+
+func TestNetworkdConfigGeneration(t *testing.T) {
+	t.Parallel()
+
+	require.Empty(t, generateNetworkdConfiguration(&api.SystemNetworkConfig{}))
+	require.Equal(t, "[Network]\nIPv4Forwarding=yes\nIPv6Forwarding=yes\n", generateNetworkdConfiguration(&api.SystemNetworkConfig{Routing: true}))
+}

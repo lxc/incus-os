@@ -49,6 +49,8 @@ The following top-level network configuration options can be set:
 
 * `ignore_service_checks`: If true, don't wait for DNS and NTP to be configured and available; most systems shouldn't need to set this.
 
+* `routing`: If true, the system routes traffic for its instances, for example when it announces routed instance addresses with BGP. See [Routing](#routing).
+
 * `interfaces`: Zero or more interfaces that should be configured for the system.
 
 * `bonds`: Zero or more bonds that should be configured for the system.
@@ -327,6 +329,10 @@ as well as VXLAN traffic from the `firewall_sources` of each VXLAN.
 IncusOS never routes traffic between its own interfaces (interfaces, bonds, VLANs and WireGuard).
 Routing to and from other interfaces remains possible, allowing IncusOS to act as a gateway for Incus managed networks as well as run VPN services like Tailscale or NetBird as an exit node or subnet router.
 
+Incus turns on forwarding itself for the networks it manages, but not for `routed` NICs without a `parent`, whose traffic the system routes between its uplink interfaces and the instances.
+For such a host, set `routing` to true. This turns on IPv4 and IPv6 forwarding, loose reverse path filtering, as ECMP over several uplink interfaces is asymmetric, and layer 4 (5-tuple) ECMP hashing.
+Setting `routing` back to false takes effect after a reboot.
+
 ### Examples
 
 #### Addressing
@@ -460,6 +466,8 @@ Use this when the interfaces that reach the name servers have no routable addres
 The name servers must be IP addresses. When `dns_over_tls` is true in `dns`, it also applies to them.
 
 Set the `vrf` option of a loopback to put it into a VRF.
+
+To route traffic for instances with `routed` NICs on such a host, also set `routing: true`.
 
 #### VRF
 

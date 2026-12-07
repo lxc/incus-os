@@ -47,6 +47,11 @@ type SystemNetworkConfig struct {
 	// initial update checks may fail due to being unable to resolve hostnames.
 	IgnoreServiceChecks bool `json:"ignore_service_checks" yaml:"ignore_service_checks"`
 
+	// If true, the host routes traffic for its instances, as when it announces routed
+	// instance addresses with BGP. This turns on IPv4 and IPv6 forwarding, loose reverse
+	// path filtering and layer 4 ECMP hashing. Turning it off again requires a reboot.
+	Routing bool `json:"routing,omitempty" yaml:"routing,omitempty"`
+
 	DNS   *SystemNetworkDNS   `json:"dns,omitempty"   yaml:"dns,omitempty"`
 	Time  *SystemNetworkTime  `json:"time,omitempty"  yaml:"time,omitempty"`
 	Proxy *SystemNetworkProxy `json:"proxy,omitempty" yaml:"proxy,omitempty"`

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net"
 	"os"
@@ -164,6 +165,12 @@ func ApplyNetworkConfiguration(ctx context.Context, s *state.State, networkCfg *
 
 	// Look up the local table after the VRF tables while VRFs exist.
 	err = setLocalRulePriority(len(networkCfg.VRFs) > 0)
+	if err != nil {
+		return err
+	}
+
+	// Turn on routing before the interfaces come up.
+	err = applyRoutingSysctls(ctx, networkCfg)
 	if err != nil {
 		return err
 	}
@@ -1403,7 +1410,8 @@ func generateNetworkConfiguration(ctx context.Context, networkCfg *api.SystemNet
 		_ = os.Remove(systemd.SystemdResolvedConfigFile)
 	}
 
-	return nil
+	// Generate the global systemd-networkd configuration.
+	return writeOrRemove(systemd.SystemdNetworkdConfigFile, generateNetworkdConfiguration(networkCfg))
 }
 
 // generateResolvedConfiguration returns the global systemd-resolved configuration for the DNS
@@ -1445,6 +1453,71 @@ func generateResolvedConfiguration(networkCfg api.SystemNetworkConfig) string {
 	}
 
 	return b.String()
+}
+
+// generateNetworkdConfiguration returns the global systemd-networkd configuration, or an empty
+// string if the defaults apply.
+func generateNetworkdConfiguration(networkCfg *api.SystemNetworkConfig) string {
+	if !networkCfg.Routing {
+		return ""
+	}
+
+	// Keep systemd-networkd from turning forwarding off when it (re)configures a link.
+	return "[Network]\nIPv4Forwarding=yes\nIPv6Forwarding=yes\n"
+}
+
+// writeOrRemove writes contents to a configuration file, or removes the file if contents is empty.
+func writeOrRemove(path string, contents string) error {
+	if contents == "" {
+		err := os.Remove(path)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+
+		return nil
+	}
+
+	err := os.MkdirAll(filepath.Dir(path), 0o755)
+	if err != nil {
+		return err
+	}
+
+	return os.WriteFile(path, []byte(contents), 0o644)
+}
+
+// routingSysctls are the kernel parameters for a host that routes traffic for its instances.
+var routingSysctls = map[string]string{
+	// Forward packets. Setting "all" also sets the default for new interfaces and, for IPv6,
+	// makes the kernel ignore router advertisements, which systemd-networkd handles itself.
+	"net/ipv4/conf/all/forwarding": "1",
+	"net/ipv6/conf/all/forwarding": "1",
+
+	// Loose reverse path filtering, as ECMP over several uplinks is asymmetric.
+	"net/ipv4/conf/all/rp_filter":     "2",
+	"net/ipv4/conf/default/rp_filter": "2",
+
+	// Spread flows over ECMP next hops by layer 4 (5-tuple) rather than by address only.
+	"net/ipv4/fib_multipath_hash_policy": "1",
+	"net/ipv6/fib_multipath_hash_policy": "1",
+}
+
+// applyRoutingSysctls sets the kernel parameters for a host that routes traffic for its instances.
+// Nothing is reset when routing is off, as Incus turns forwarding on for its own NAT bridges.
+func applyRoutingSysctls(ctx context.Context, networkCfg *api.SystemNetworkConfig) error {
+	if !networkCfg.Routing {
+		return nil
+	}
+
+	for key, value := range routingSysctls {
+		err := os.WriteFile(filepath.Join(systemd.SysctlPath, key), []byte(value), 0o644)
+		if err != nil {
+			return fmt.Errorf("failed to set sysctl %q: %w", key, err)
+		}
+	}
+
+	slog.InfoContext(ctx, "Enabled routing")
+
+	return nil
 }
 
 // waitForUdevInterfaceRename waits up to a provided timeout for udev to pickup and process
