@@ -247,7 +247,7 @@ func ValidateNetworkConfiguration(ctx context.Context, networkCfg *api.SystemNet
 
 		names = append(names, iface.Name)
 		macs = append(macs, iface.Hwaddr)
-		numIPs += len(iface.Addresses)
+		numIPs += countRoutableAddresses(iface.Addresses)
 	}
 
 	for _, bond := range networkCfg.Bonds {
@@ -256,7 +256,7 @@ func ValidateNetworkConfiguration(ctx context.Context, networkCfg *api.SystemNet
 		}
 
 		names = append(names, bond.Name)
-		numIPs += len(bond.Addresses)
+		numIPs += countRoutableAddresses(bond.Addresses)
 
 		// A bond configuration may not explicitly define a MAC, so only check if one is present.
 		if bond.Hwaddr != "" {
@@ -294,7 +294,7 @@ func ValidateNetworkConfiguration(ctx context.Context, networkCfg *api.SystemNet
 		}
 
 		names = append(names, vlan.Name)
-		numIPs += len(vlan.Addresses)
+		numIPs += countRoutableAddresses(vlan.Addresses)
 	}
 
 	for _, wg := range networkCfg.Wireguard {
@@ -1288,7 +1288,8 @@ func waitForNetworkOnline(ctx context.Context, networkCfg *api.SystemNetworkConf
 	needIPv6Delay := false
 
 	for _, i := range networkCfg.Interfaces {
-		if len(i.Addresses) == 0 {
+		// Link-local addresses do not count: GetIPAddresses ignores them.
+		if !hasRoutableAddress(i.Addresses) {
 			continue
 		}
 
@@ -1300,7 +1301,8 @@ func waitForNetworkOnline(ctx context.Context, networkCfg *api.SystemNetworkConf
 	}
 
 	for _, b := range networkCfg.Bonds {
-		if len(b.Addresses) == 0 {
+		// Link-local addresses do not count: GetIPAddresses ignores them.
+		if !hasRoutableAddress(b.Addresses) {
 			continue
 		}
 
@@ -1312,7 +1314,8 @@ func waitForNetworkOnline(ctx context.Context, networkCfg *api.SystemNetworkConf
 	}
 
 	for _, v := range networkCfg.VLANs {
-		if len(v.Addresses) == 0 {
+		// Link-local addresses do not count: GetIPAddresses ignores them.
+		if !hasRoutableAddress(v.Addresses) {
 			continue
 		}
 

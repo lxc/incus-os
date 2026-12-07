@@ -7,7 +7,7 @@ Name={{.Name}}
 
 [Link]
 {{- if ne .Type "wireguard"}}
-  {{- if or (eq (len .Addresses) 0) (eq .RequiredForOnline "no") }}
+  {{- if or (eq (len .Addresses) 0) .LinkLocalOnly (eq .RequiredForOnline "no") }}
 RequiredForOnline=no
   {{- else}}
     {{- $req := .RequiredForOnline}}
@@ -54,7 +54,7 @@ NTP={{.}}
 LinkLocalAddressing=no
 ConfigureWithoutCarrier=yes
 {{- else}}
-LinkLocalAddressing=ipv6
+LinkLocalAddressing={{.LinkLocalAddressing}}
 {{- end}}
 {{- if not .HasIPv4}}
 IPv4ReversePathFilter=no
@@ -70,6 +70,7 @@ IPv4ReversePathFilter=no
     {{- $acceptIPv6RA = true}}
   {{- else if eq . "slaac"}}
     {{- $acceptIPv6RA = true}}
+  {{- else if or (eq . "link-local4") (eq . "link-local6")}}
   {{- else}}
 Address={{.}}
   {{- end}}
