@@ -181,6 +181,24 @@ function download() {
        "applications": [{"name": app}]
     };
 
+    // Add the BIRD application and its configuration, if requested.
+    birdConfig = document.getElementById("applicationBirdConfig").value;
+    if (birdConfig.trim() != "" && !document.getElementById("applicationBird").checked) {
+        alert("A BIRD configuration requires the BIRD application");
+        return;
+    }
+
+    if (document.getElementById("applicationBird").checked) {
+        req.seeds.applications.applications.push({"name": "bird"});
+
+        if (birdConfig.trim() != "") {
+            req.seeds.bird = {
+                "version": "1",
+                "config": birdConfig
+            };
+        }
+    }
+
     hasOIDC = false;
     if (document.getElementById("applicationOIDCIssuer").value != "" && document.getElementById("applicationOIDCClientID").value != "") {
         hasOIDC = true;

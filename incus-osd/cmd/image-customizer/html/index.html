@@ -304,6 +304,20 @@
                                     <textarea class="form-control" id="applicationClientCertificate" rows="10" placeholder="-----BEGIN CERTIFICATE-----&#10;<snip>&#10;-----END CERTIFICATE-----"></textarea>
                                 </div>
                             </div>
+
+                            <div>
+                                <h3>BIRD routing daemon</h3>
+                                <div class="mb-3">
+                                    <input class="form-check-input" type="checkbox" value="" id="applicationBird">
+                                    <label class="form-check-label" for="applicationBird">Install the <a href="https://linuxcontainers.org/incus-os/docs/main/reference/applications/bird/" target="_blank">BIRD</a> application, for example to run BGP to top-of-rack switches</label>
+                                </div>
+
+                                <div class="mb-3">
+                                    Optionally, provide a <code>bird.conf</code> to apply on first boot, so routing sessions come up right after installation.
+                                    It's validated on the system with <code>bird -p</code>.
+                                    <textarea class="form-control font-monospace" id="applicationBirdConfig" rows="12" placeholder='router id 192.0.2.1;&#10;protocol device {}&#10;...'></textarea>
+                                </div>
+                            </div>
                         </div>
                     </div>
                 </div>
