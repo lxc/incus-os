@@ -17,6 +17,7 @@ import (
 	"github.com/lxc/incus-os/incus-osd/api"
 	"github.com/lxc/incus-os/incus-osd/internal/nftables"
 	"github.com/lxc/incus-os/incus-osd/internal/rest/response"
+	"github.com/lxc/incus-os/incus-osd/internal/seed"
 	"github.com/lxc/incus-os/incus-osd/internal/systemd"
 )
 
@@ -85,6 +86,29 @@ func (b *bird) Get(_ context.Context) (any, error) {
 // GetBackup returns a tar archive backup of the application's configuration.
 func (*bird) GetBackup(archive io.Writer, _ bool) error {
 	return createTarArchive(birdConfigDir, nil, archive)
+}
+
+// Initialize applies the BIRD configuration from the seed, if provided.
+func (b *bird) Initialize(ctx context.Context) error {
+	birdSeed, err := seed.GetBird(ctx)
+	if err != nil && !seed.IsMissing(err) {
+		return err
+	}
+
+	// Don't replace a configuration set through the API since the last boot.
+	if birdSeed != nil && birdSeed.Config != "" && b.state.Applications.Bird.Config.Config == "" {
+		err = b.UpdateConfig(ctx, &api.ApplicationBird{
+			Config: api.ApplicationBirdConfig{
+				ApplicationConfig: b.state.Applications.Bird.Config.ApplicationConfig,
+				Config:            birdSeed.Config,
+			},
+		})
+		if err != nil {
+			return fmt.Errorf("failed to apply BIRD seed configuration: %w", err)
+		}
+	}
+
+	return b.common.Initialize(ctx)
 }
 
 // IsInstalled reports whether the application has been installed.
