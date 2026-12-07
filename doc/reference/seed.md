@@ -74,6 +74,7 @@ The structure is defined in `api/seed/bird.go`:
 
 - `config`: Raw `bird.conf` contents. On first start, the configuration is validated with `bird -p`
   and applied, unless a configuration was already set through the API.
+- `evpn`: Optional [BGP EVPN](./applications/bird.md#bgp-evpn) settings, applied together with `config`.
 
 The `bird` application must also be listed in the applications seed.
 

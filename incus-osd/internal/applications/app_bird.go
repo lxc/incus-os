@@ -101,6 +101,7 @@ func (b *bird) Initialize(ctx context.Context) error {
 			Config: api.ApplicationBirdConfig{
 				ApplicationConfig: b.state.Applications.Bird.Config.ApplicationConfig,
 				Config:            birdSeed.Config,
+				EVPN:              birdSeed.EVPN,
 			},
 		})
 		if err != nil {
