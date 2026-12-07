@@ -434,6 +434,17 @@ func sendOSImage(w http.ResponseWriter, r *http.Request, b []byte) {
 		req.Channel = "stable"
 	}
 
+	// A BIRD configuration requires the BIRD application.
+	if req.Seeds.Bird != nil && req.Seeds.Bird.Config != "" {
+		if req.Seeds.Applications == nil {
+			req.Seeds.Applications = &apiseed.Applications{Version: "1"}
+		}
+
+		if !slices.ContainsFunc(req.Seeds.Applications.Applications, func(app apiseed.Application) bool { return app.Name == "bird" }) {
+			req.Seeds.Applications.Applications = append(req.Seeds.Applications.Applications, apiseed.Application{Name: "bird"})
+		}
+	}
+
 	// Offline systems shouldn't be checking for updates.
 	if req.Offline {
 		if req.Seeds.Update == nil {
@@ -1008,6 +1019,16 @@ func writeSeed(writer io.Writer, seeds apicustomizer.ImagesPostSeeds) (int, erro
 		}
 
 		archiveContents = append(archiveContents, []string{"applications.yaml", string(yamlContents)})
+	}
+
+	// Create bird yaml contents.
+	if seeds.Bird != nil {
+		yamlContents, err := yaml.Dump(seeds.Bird, yaml.WithV2Defaults())
+		if err != nil {
+			return -1, err
+		}
+
+		archiveContents = append(archiveContents, []string{"bird.yaml", string(yamlContents)})
 	}
 
 	// Create incus yaml contents.
