@@ -67,6 +67,23 @@ The structure is defined in [`api/seed/applications.go`](https://github.com/lxc/
   and if no primary application is specified the `incus` application will be automatically appended
   to any other provided applications.
 
+### `bird.{json,yml,yaml}`
+This file provides the initial configuration for the [BIRD](./applications/bird.md) application.
+
+The structure is defined in `api/seed/bird.go`:
+
+- `config`: Raw `bird.conf` contents. On first start, the configuration is validated with `bird -p`
+  and applied, unless a configuration was already set through the API.
+
+The `bird` application must also be listed in the applications seed.
+
+```yaml
+config: |
+  router id 192.0.2.1;
+  protocol device {}
+  ...
+```
+
 ### `incus.{json,yml,yaml}`
 This file provides preseed information for Incus.
 

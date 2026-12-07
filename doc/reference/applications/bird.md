@@ -25,6 +25,12 @@ The configuration is validated with `bird -p` before being applied. A valid conf
 `/var/lib/bird/bird.conf` and loaded with `birdc configure`, so existing sessions aren't reset unless the configuration requires it.
 Setting an empty configuration stops the daemon.
 
+An initial configuration can be provided at install time with a [`bird` seed](../seed.md),
+or in the application configuration of the image customizer. It's applied when the application first starts,
+so BGP sessions come up right after installation, without any API call. If it doesn't pass `bird -p`,
+the error is logged, the daemon isn't started and the seed is retried on the next boot until a
+configuration is set through the API.
+
 ## Networking
 
 * Routes are installed with the `bird` routing protocol. The application ships a `systemd-networkd` configuration
