@@ -1330,6 +1330,9 @@ definitions:
             energy_performance_preference:
                 type: string
                 x-go-name: EnergyPerformancePreference
+            frequency_boosting:
+                type: string
+                x-go-name: FrequencyBoosting
             scaling_governor:
                 type: string
                 x-go-name: ScalingGovernor
@@ -1364,6 +1367,9 @@ definitions:
             energy_performance_preference:
                 type: string
                 x-go-name: EnergyPerformancePreference
+            frequency_boosting:
+                type: string
+                x-go-name: FrequencyBoosting
             scaling_available_governors:
                 items:
                     type: string

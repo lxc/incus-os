@@ -16,7 +16,24 @@ import (
 	"github.com/lxc/incus-os/incus-osd/api"
 )
 
-const cpu0FreqPath = "/sys/devices/system/cpu/cpu0/cpufreq/"
+const (
+	cpu0FreqPath     = "/sys/devices/system/cpu/cpu0/cpufreq/"
+	noTurboPath      = "/sys/devices/system/cpu/intel_pstate/no_turbo"
+	cpufreqBoostPath = "/sys/devices/system/cpu/cpufreq/boost"
+)
+
+// frequencyBoostingControl describes a sysfs file controlling CPU frequency boosting and its enabled/disabled values.
+type frequencyBoostingControl struct {
+	path          string
+	disabledValue string
+	enabledValue  string
+}
+
+// frequencyBoostingControls lists the possible frequency boosting controls in order of preference.
+var frequencyBoostingControls = []frequencyBoostingControl{
+	{path: noTurboPath, disabledValue: "1", enabledValue: "0"},
+	{path: cpufreqBoostPath, disabledValue: "0", enabledValue: "1"},
+}
 
 // ErrInvalidConfig is returned when the configuration doesn't pass the validation check.
 var ErrInvalidConfig = errors.New("invalid power configuration")
@@ -50,6 +67,8 @@ func ApplyPowerConfiguration(ctx context.Context, config api.SystemPowerConfig) 
 		if screenConfigChanged {
 			_ = applyScreenBlankTimeout(currentState.Screen.BlankTimeout)
 		}
+
+		_ = applyCPUFrequencyBoosting(currentState.CPU.FrequencyBoosting)
 	})
 
 	// Apply the power configuration for CPU.
@@ -120,6 +139,22 @@ func validatePowerConfigurationCPU(config api.SystemPowerConfigCPU) error {
 		return fmt.Errorf("%w: energy performance preference %q can't be used with the \"performance\" scaling governor", ErrInvalidConfig, config.EnergyPerformancePreference)
 	}
 
+	// Check the frequency boosting value and whether the system supports it.
+	if config.FrequencyBoosting != "" {
+		if config.FrequencyBoosting != "enabled" && config.FrequencyBoosting != "disabled" {
+			return fmt.Errorf("%w: frequency boosting must be \"enabled\" or \"disabled\"", ErrInvalidConfig)
+		}
+
+		control, err := getFrequencyBoostingControl()
+		if err != nil {
+			return err
+		}
+
+		if control == nil {
+			return fmt.Errorf("%w: frequency boosting is not available on this system", ErrInvalidConfig)
+		}
+	}
+
 	return nil
 }
 
@@ -133,6 +168,12 @@ func applyPowerConfigurationCPU(config api.SystemPowerConfigCPU) error {
 
 	// Apply CPU energy performance preference config.
 	err = applyCPUEnergyPerformancePreference(config.EnergyPerformancePreference)
+	if err != nil {
+		return err
+	}
+
+	// Apply frequency boosting config.
+	err = applyCPUFrequencyBoosting(config.FrequencyBoosting)
 	if err != nil {
 		return err
 	}
@@ -166,6 +207,39 @@ func applyCPUEnergyPerformancePreference(epp string) error {
 	if err != nil {
 		if errors.Is(err, syscall.EBUSY) {
 			return fmt.Errorf("energy performance preference %q can't be set while using the current scaling governor", epp)
+		}
+
+		return err
+	}
+
+	return nil
+}
+
+// applyCPUFrequencyBoosting enables or disables frequency boosting.
+func applyCPUFrequencyBoosting(option string) error {
+	if option == "" {
+		return nil
+	}
+
+	control, err := getFrequencyBoostingControl()
+	if err != nil {
+		return err
+	}
+
+	if control == nil {
+		return fmt.Errorf("%w: frequency boosting is not available on this system", ErrInvalidConfig)
+	}
+
+	value := control.enabledValue
+	if option == "disabled" {
+		value = control.disabledValue
+	}
+
+	err = writeSysfs(control.path, value)
+	if err != nil {
+		// The kernel refuses to enable boosting when the firmware has it disabled.
+		if option == "enabled" && errors.Is(err, syscall.EPERM) {
+			return fmt.Errorf("%w: frequency boosting can't be enabled as it is disabled in the firmware", ErrInvalidConfig)
 		}
 
 		return err
@@ -219,12 +293,33 @@ func getPowerStateCPU() (api.SystemPowerStateCPU, error) {
 		return api.SystemPowerStateCPU{}, err
 	}
 
+	// Left empty when the system has no frequency boosting control.
+	frequencyBoosting := ""
+
+	control, err := getFrequencyBoostingControl()
+	if err != nil {
+		return api.SystemPowerStateCPU{}, err
+	}
+
+	if control != nil {
+		value, err := readSysfsString(control.path)
+		if err != nil {
+			return api.SystemPowerStateCPU{}, err
+		}
+
+		frequencyBoosting = "enabled"
+		if value == control.disabledValue {
+			frequencyBoosting = "disabled"
+		}
+	}
+
 	return api.SystemPowerStateCPU{
 		ScalingDriver:                         scalingDriver,
 		ScalingGovernor:                       scalingGovernor,
 		ScalingAvailableGovernors:             scalingAvailableGovernors,
 		EnergyPerformancePreference:           energyPerformancePreference,
 		EnergyPerformanceAvailablePreferences: energyPerformanceAvailablePreferences,
+		FrequencyBoosting:                     frequencyBoosting,
 	}, nil
 }
 
@@ -290,4 +385,20 @@ func writeSysfs(pattern string, value string) error {
 	}
 
 	return nil
+}
+
+// getFrequencyBoostingControl returns the frequency boosting control of the system, or nil if it has none.
+func getFrequencyBoostingControl() (*frequencyBoostingControl, error) {
+	for _, control := range frequencyBoostingControls {
+		value, err := readSysfsString(control.path)
+		if err != nil {
+			return nil, err
+		}
+
+		if value != "" {
+			return &control, nil
+		}
+	}
+
+	return nil, nil //nolint:nilnil
 }
