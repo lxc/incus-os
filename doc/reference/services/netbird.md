@@ -14,10 +14,6 @@ The following configuration options can be set:
 
 * `management_url`: The NetBird management server.
 
-* `admin_url`: The NetBird admin server.
-
-* `anonymize`: If `true`, anonymize IP addresses and non-`netbird.io` domains in logs and status output.
-
 * `block_inbound`: If `true`, do not allow any inbound connections.
 
 * `block_lan_access`: If `true`, block access to local networks when using this peer as a router or exit node.
