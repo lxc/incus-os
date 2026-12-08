@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -125,7 +126,7 @@ func (a *incus) CanBeReplaced(ctx context.Context, otherAppName string) error {
 }
 
 // Debug runs a debug action.
-func (*incus) Debug(ctx context.Context, data any) response.Response {
+func (a *incus) Debug(ctx context.Context, data any) response.Response {
 	req, ok := data.(*api.ApplicationAction)
 	if !ok {
 		return response.BadRequest(errors.New("invalid request data type"))
@@ -133,10 +134,17 @@ func (*incus) Debug(ctx context.Context, data any) response.Response {
 
 	switch req.Action {
 	case "get-logs":
+		args := []string{"-zcf", "-", "/run/incus/", "/var/log/incus/"}
+
+		logsPath, found := a.safeLogsVolumePath(ctx)
+		if found {
+			args = append(args, logsPath)
+		}
+
 		pr, pw := io.Pipe()
 
 		go func() {
-			_ = subprocess.RunCommandWithFds(ctx, nil, pw, "tar", "-zcf", "-", "/run/incus/", "/var/log/incus/")
+			_ = subprocess.RunCommandWithFds(ctx, nil, pw, "tar", args...)
 			_ = pw.Close()
 		}()
 
@@ -672,6 +680,47 @@ func (*incus) getCertificate(name string) (*tls.Certificate, error) {
 	}
 
 	return &cert, nil
+}
+
+// safeLogsVolumePath returns the mount path of the volume holding the Incus logs, if any.
+func (*incus) safeLogsVolumePath(ctx context.Context) (string, bool) {
+	_, err := os.Lstat("/var/lib/incus/logs")
+	if errors.Is(err, os.ErrNotExist) {
+		return "", false
+	}
+
+	// this symlink will point at storage.logs_volume
+	logsPath, err := filepath.EvalSymlinks("/var/lib/incus/logs")
+	if err != nil {
+		slog.WarnContext(ctx, "Failed to resolve the Incus logs symlink, not collecting the logs volume", "err", err)
+
+		return "", false
+	}
+
+	poolsPath, err := filepath.EvalSymlinks("/var/lib/incus/storage-pools")
+	if err != nil {
+		slog.WarnContext(ctx, "Failed to resolve the Incus storage pools path, not collecting the logs volume", "err", err)
+
+		return "", false
+	}
+
+	// Ensure that we are pointing at a custom volume, to avoid exfiltrating
+	// unexpected paths:
+	rel, err := filepath.Rel(poolsPath, logsPath)
+	if err != nil {
+		slog.WarnContext(ctx, "Failed to locate the Incus logs symlink target, not collecting the logs volume", "target", logsPath, "err", err)
+
+		return "", false
+	}
+
+	fields := strings.Split(rel, string(filepath.Separator))
+	if len(fields) != 3 || fields[0] == ".." || fields[1] != "custom" {
+		slog.WarnContext(ctx, "Incus logs symlink doesn't point at a custom volume, refusing to follow it", "target", logsPath)
+
+		return "", false
+	}
+
+	return logsPath, true
 }
 
 // skipExistingLocalStorage drops preseed entries relying on the local/incus dataset when it already exists.
