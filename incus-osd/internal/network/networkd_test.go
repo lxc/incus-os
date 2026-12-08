@@ -1221,3 +1221,76 @@ func TestMTUAbove9000(t *testing.T) {
 	require.Contains(t, contents["21-uplink.network"], "\nMTUBytes=9200\n")
 	require.Contains(t, contents["22-underlay.network"], "\nMTUBytes=9200\n")
 }
+
+func TestLinkLocalAddresses(t *testing.T) {
+	t.Parallel()
+
+	require.NoError(t, validateInterfaceAddress("link-local4"))
+	require.NoError(t, validateInterfaceAddress("link-local6"))
+	require.EqualError(t, validateInterfaceAddress("link-local"), "invalid IP address 'link-local', must provide a CIDR mask")
+
+	// Only link-local addresses don't count as configured IP addresses.
+	linkLocalOnlyCfg := api.SystemNetworkConfig{
+		Interfaces: []api.SystemNetworkInterface{
+			{
+				Name:      "uplink0",
+				Hwaddr:    "aa:bb:cc:dd:ee:01",
+				Addresses: []string{"link-local4", "link-local6"},
+			},
+		},
+	}
+
+	err := ValidateNetworkConfiguration(context.TODO(), &linkLocalOnlyCfg, false)
+	require.EqualError(t, err, "zero IP addresses are configured")
+
+	networkCfg := api.SystemNetworkConfig{
+		Interfaces: []api.SystemNetworkInterface{
+			{
+				Name:      "mgmt",
+				Hwaddr:    "aa:bb:cc:dd:ee:01",
+				Addresses: []string{"10.0.0.10/24", "link-local4"},
+			},
+		},
+		VLANs: []api.SystemNetworkVLAN{
+			{
+				Name:      "fabric6",
+				Parent:    "mgmt",
+				ID:        10,
+				Addresses: []string{"link-local6"},
+			},
+			{
+				Name:      "fabric4",
+				Parent:    "mgmt",
+				ID:        11,
+				Addresses: []string{"link-local4"},
+			},
+			{
+				Name:      "fabric",
+				Parent:    "mgmt",
+				ID:        12,
+				Addresses: []string{"link-local4", "link-local6"},
+			},
+		},
+	}
+
+	err = ValidateNetworkConfiguration(context.TODO(), &networkCfg, false)
+	require.NoError(t, err)
+
+	cfgs, err := generateNetworkFileContents(context.TODO(), networkCfg)
+	require.NoError(t, err)
+
+	contents := map[string]string{}
+	for _, cfg := range cfgs {
+		contents[cfg.Name] = cfg.Contents
+	}
+
+	// A static address and link-local4 give both link-local families.
+	require.Contains(t, contents["20-_vmgmt.network"], "\nLinkLocalAddressing=yes\n")
+	require.Contains(t, contents["20-_vmgmt.network"], "\nAddress=10.0.0.10/24\n")
+	require.NotContains(t, contents["20-_vmgmt.network"], "Address=link-local")
+
+	require.Equal(t, "[Match]\nName=fabric6\n\n[Link]\nRequiredForOnline=no\nMTUBytes=1500\n\n[DHCP]\nClientIdentifier=mac\nRouteMetric=100\nUseMTU=true\n\n[DHCPv6]\nWithoutRA=solicit\n\n[Network]\nLinkLocalAddressing=ipv6\nIPv4ReversePathFilter=no\nIPv6AcceptRA=false\n", contents["22-fabric6.network"])
+	require.Equal(t, "[Match]\nName=fabric4\n\n[Link]\nRequiredForOnline=no\nMTUBytes=1500\n\n[DHCP]\nClientIdentifier=mac\nRouteMetric=100\nUseMTU=true\n\n[DHCPv6]\nWithoutRA=solicit\n\n[Network]\nLinkLocalAddressing=ipv4\nIPv6AcceptRA=false\n", contents["22-fabric4.network"])
+	require.Contains(t, contents["22-fabric.network"], "\nRequiredForOnline=no\n")
+	require.Contains(t, contents["22-fabric.network"], "\nLinkLocalAddressing=yes\n")
+}

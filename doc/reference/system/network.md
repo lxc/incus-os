@@ -220,6 +220,38 @@ config:
 
 This generates a `GatewayOnLink=yes` route for `systemd-networkd`.
 
+#### Link-local addresses
+
+Use `link-local4` and `link-local6` in `addresses` to configure only a link-local address on an interface, bond or VLAN.
+`link-local6` gives an IPv6 link-local address (`fe80::/64`).
+`link-local4` gives an IPv4 link-local address (`169.254.0.0/16`).
+For example, unnumbered BGP sessions to the top of rack switches need no other address on the interfaces to the switches:
+
+```yaml
+config:
+  interfaces:
+  - name: "mgmt"
+    hwaddr: "enp5s0"
+    addresses:
+    - "dhcp4"
+    - "slaac"
+
+  - name: "uplink0"
+    hwaddr: "enp6s0"
+    addresses:
+    - "link-local6"
+
+  - name: "uplink1"
+    hwaddr: "enp7s0"
+    addresses:
+    - "link-local6"
+```
+
+Every interface, bond or VLAN with addresses also gets an IPv6 link-local address.
+Add `link-local4` to also get an IPv4 link-local address.
+An interface, bond or VLAN with only link-local addresses isn't required for the system to be online.
+Link-local addresses don't count as configured IP addresses: at least one other address must be configured.
+
 #### Automatic roll back of network configuration
 
 When applying a complex network configuration update, it can be useful to automatically roll back the changes if something goes wrong. IncusOS supports this via the `confirmation_timeout` configuration field.

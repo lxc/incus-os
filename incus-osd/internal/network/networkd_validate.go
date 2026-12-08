@@ -40,7 +40,7 @@ func validateInterfaces(ctx context.Context, interfaces []api.SystemNetworkInter
 		}
 
 		for addressIndex, address := range iface.Addresses {
-			err := validateAddressWithCIDR(address)
+			err := validateInterfaceAddress(address)
 			if err != nil {
 				return fmt.Errorf("interface %d address %d %s", index, addressIndex, err.Error())
 			}
@@ -117,7 +117,7 @@ func validateBonds(ctx context.Context, bonds []api.SystemNetworkBond, requireVa
 		}
 
 		for addressIndex, address := range bond.Addresses {
-			err := validateAddressWithCIDR(address)
+			err := validateInterfaceAddress(address)
 			if err != nil {
 				return fmt.Errorf("bond %d address %d %s", index, addressIndex, err.Error())
 			}
@@ -249,7 +249,7 @@ func validateVLANs(cfg *api.SystemNetworkConfig) error {
 		}
 
 		for addressIndex, address := range vlan.Addresses {
-			err := validateAddressWithCIDR(address)
+			err := validateInterfaceAddress(address)
 			if err != nil {
 				return fmt.Errorf("vlan %d address %d %s", index, addressIndex, err.Error())
 			}
@@ -572,6 +572,16 @@ func validateAddressWithCIDR(address string) error {
 	}
 
 	return nil
+}
+
+// validateInterfaceAddress validates an address of an interface, bond or VLAN.
+// On top of the values validateAddressWithCIDR accepts, it accepts link-local4 and link-local6.
+func validateInterfaceAddress(address string) error {
+	if isLinkLocalAddress(address) {
+		return nil
+	}
+
+	return validateAddressWithCIDR(address)
 }
 
 func validateRequiredForOnline(val string) error {
