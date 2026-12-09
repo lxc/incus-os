@@ -15,4 +15,7 @@ var (
 
 	// SystemdTimesyncConfigFile is the configuration file for systemd-timesyncd.
 	SystemdTimesyncConfigFile = "/run/systemd/timesyncd.conf"
+
+	// SystemdResolvedConfigFile is the systemd-resolved drop-in for the DNS configuration of the loopbacks.
+	SystemdResolvedConfigFile = "/run/systemd/resolved.conf.d/50-incus-os.conf"
 )

@@ -56,6 +56,8 @@ The following top-level network configuration options can be set:
 
 * `wireguard`: Zero or more WireGuard interfaces that should be configured for the system.
 
+* `loopbacks`: Zero or more loopback interfaces, each with a name, `/32` and `/128` addresses and optional DNS settings.
+
 * `dns`: Optionally, configure custom DNS information for the system.
 
 * `proxy`: Optionally, configure a proxy for the system.
@@ -251,6 +253,46 @@ Every interface, bond or VLAN with addresses also gets an IPv6 link-local addres
 Add `link-local4` to also get an IPv4 link-local address.
 An interface, bond or VLAN with only link-local addresses isn't required for the system to be online.
 Link-local addresses don't count as configured IP addresses: at least one other address must be configured.
+
+#### Loopback addresses
+
+Configure stable addresses that don't belong to any uplink, for example to announce them with BGP:
+
+```yaml
+config:
+  loopbacks:
+  - name: "loopback"
+    addresses:
+    - "10.255.0.11/32"
+    - "2001:db8:b00b::11/128"
+  - name: "anycast"
+    addresses:
+    - "192.0.2.53/32"
+```
+
+Each loopback is a dummy interface with the given name. Its addresses are local to the system on every interface, as with `lo`.
+They aren't put on `lo` itself, as `systemd-resolved` doesn't send DNS queries while the only routable addresses are on `lo`.
+Loopback names share the namespace of interfaces, bonds, VLANs and WireGuard interfaces, and `lo` can't be used.
+
+A loopback can also hold DNS settings. Unlike the name servers and search domains in `dns`, which IncusOS sets on each interface, these apply to the whole system:
+
+```yaml
+config:
+  loopbacks:
+  - name: "loopback"
+    addresses:
+    - "2001:db8:b00b::11/128"
+    dns:
+      nameservers:
+      - "2001:db8:53::1"
+      - "192.0.2.53"
+      search_domains:
+      - "example.org"
+```
+
+Use this when the interfaces that reach the name servers have no routable address, for example interfaces that only have IPv6 link-local addresses for BGP.
+`systemd-resolved` doesn't use the name servers of such an interface.
+The name servers must be IP addresses. When `dns_over_tls` is true in `dns`, it also applies to them.
 
 #### Automatic roll back of network configuration
 
