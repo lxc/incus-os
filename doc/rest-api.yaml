@@ -1659,6 +1659,10 @@ definitions:
                 format: int64
                 type: integer
                 x-go-name: AvailableSpare
+            crc_errors:
+                format: int64
+                type: integer
+                x-go-name: CRCErrors
             data_units_read:
                 format: int64
                 type: integer
@@ -1673,6 +1677,10 @@ definitions:
             error:
                 type: string
                 x-go-name: Error
+            media_errors:
+                format: int64
+                type: integer
+                x-go-name: MediaErrors
             passed:
                 type: boolean
                 x-go-name: Passed
@@ -1700,6 +1708,10 @@ definitions:
                 format: int64
                 type: integer
                 x-go-name: TemperatureCelsius
+            unsafe_shutdowns:
+                format: int64
+                type: integer
+                x-go-name: UnsafeShutdowns
         title: SystemStorageDriveSMART defines a struct to return basic SMART information about a specific device.
         type: object
         x-go-package: github.com/lxc/incus-os/incus-osd/api
