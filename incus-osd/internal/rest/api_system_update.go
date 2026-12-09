@@ -142,12 +142,12 @@ func (s *Server) apiSystemUpdate(w http.ResponseWriter, r *http.Request) {
 //	  - application/json
 //	parameters:
 //	  - in: body
-//	    name: os_only
-//	    description: If true, only check for OS updates
+//	    name: options
+//	    description: Optional update check options, os_only only checks for OS updates and skip_secure_boot skips Secure Boot key updates
 //	    required: false
 //	    schema:
 //	      type: object
-//	      example: {"os_only": true}
+//	      example: {"os_only": false, "skip_secure_boot": true}
 //	responses:
 //	  "200":
 //	    $ref: "#/responses/EmptySyncResponse"
@@ -161,7 +161,8 @@ func (s *Server) apiSystemUpdateCheck(w http.ResponseWriter, r *http.Request) {
 	}
 
 	type checkPost struct {
-		OSOnly bool `json:"os_only"`
+		OSOnly         bool `json:"os_only"`
+		SkipSecureBoot bool `json:"skip_secure_boot"`
 	}
 
 	check := &checkPost{}
@@ -175,10 +176,12 @@ func (s *Server) apiSystemUpdateCheck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Pick between a full update check and an OS-only one.
+	// Pick the type of update check, an OS-only one never includes Secure Boot key updates.
 	trigger := s.state.TriggerUpdate
 	if check.OSOnly {
 		trigger = s.state.TriggerOSOnlyUpdate
+	} else if check.SkipSecureBoot {
+		trigger = s.state.TriggerNoSecureBootUpdate
 	}
 
 	// Non-blocking send so the request returns immediately even if a check is already pending.
