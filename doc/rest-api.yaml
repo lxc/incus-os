@@ -4770,12 +4770,13 @@ paths:
             description: Triggers an immediate system update check.
             operationId: system_post_update_check
             parameters:
-                - description: If true, only check for OS updates
+                - description: Optional update check options, os_only only checks for OS updates and skip_secure_boot skips Secure Boot key updates
                   in: body
-                  name: os_only
+                  name: options
                   schema:
                     example:
-                        os_only: true
+                        os_only: false
+                        skip_secure_boot: true
                     type: object
             produces:
                 - application/json
