@@ -49,6 +49,23 @@ If IncusOS fails to automatically unlock the main system drive, after booting us
 incus admin os system security tpm-rebind
 ```
 
+## Secure Boot updates rejected by the firmware
+
+Some firmware refuses any change to the Secure Boot variables made from the running system. On such systems, the update check fails with `Failed to check for Secure Boot key updates` and no application or OS update gets applied.
+
+The certificates of every Secure Boot key update are stored in the `keys` directory of the EFI system partition. To complete the update, enroll the matching file from the firmware setup:
+
+* `secureboot-DB-*.der` files are appended to the `db` variable
+* `secureboot-DBX-*.der` files are appended to the `dbx` variable
+
+IncusOS notices the enrolled certificate on the next update check and carries on with any remaining update.
+
+A manual update check can [skip the Secure Boot key updates](update.md#skipping-secure-boot-key-updates) to keep installing application and OS updates in the meantime.
+
+```{warning}
+Never enroll a certificate in `dbx` before the system has been updated and rebooted into an IncusOS version signed by a newer certificate, as the firmware would then refuse to boot it.
+```
+
 ## Secure Boot updates dropped by the firmware
 
 Some firmware, typically on single-board computers, accepts a Secure Boot variable update at runtime but doesn't keep it across a reboot. IncusOS detects this on the next boot, stops retrying the update and logs a warning on every boot until the certificate has been enrolled manually.

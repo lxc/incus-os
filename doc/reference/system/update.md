@@ -62,3 +62,13 @@ You can instruct IncusOS to check for an update at any time by running
 ```
 incus admin os system update check
 ```
+
+### Skipping Secure Boot key updates
+
+A Secure Boot key update which the firmware refuses stops the rest of the update check. Until the certificate has been [enrolled manually](security.md#secure-boot-updates-rejected-by-the-firmware), the Secure Boot part of a manual check can be skipped with
+
+```
+incus admin os system update check -d '{"skip_secure_boot": true}'
+```
+
+Automatic update checks always include Secure Boot key updates.
