@@ -39,12 +39,13 @@ var projectName = "internal"
 var deviceClassRegexp = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 
 type shTemplate struct {
-	DEVICE_CLASS string //nolint:revive
-	DEVICE_PATH  string //nolint:revive
-	FSID         string //nolint:revive
-	INST_IPV6    string //nolint:revive
-	NET_IPV6     string //nolint:revive
-	INST_NAME    string //nolint:revive
+	DEVICE_CLASS     string //nolint:revive
+	DEVICE_PATH      string //nolint:revive
+	FSID             string //nolint:revive
+	INST_IPV6        string //nolint:revive
+	NET_IPV6         string //nolint:revive
+	INST_NAME        string //nolint:revive
+	PRIMARY_AFFINITY string //nolint:revive
 }
 
 type clusterConfigFiles struct {
@@ -54,9 +55,10 @@ type clusterConfigFiles struct {
 }
 
 type osdCreationInfo struct {
-	Host        string `json:"host"`
-	DeviceID    string `json:"device_id"`
-	DeviceClass string `json:"device_class"`
+	Host            string `json:"host"`
+	DeviceID        string `json:"device_id"`
+	DeviceClass     string `json:"device_class"`
+	PrimaryAffinity string `json:"primary_affinity"`
 }
 
 // InitializeCephCluster creates an initial Ceph cluster consisting of three control plane
@@ -308,13 +310,25 @@ func InitializeCephCluster(ctx context.Context, config map[string]string) error 
 //
 // Configuration fields:
 //
-//	device_id    -- The ID of the raw device that should be used by the OSD. Will be LUKS
-//	                encrypted if not already encrypted prior to use.
-//	device_class -- Optional; the Ceph device class to use rather than the detected one.
+//	device_id        -- The ID of the raw device that should be used by the OSD. Will be LUKS
+//	                    encrypted if not already encrypted prior to use.
+//	device_class     -- Optional; the Ceph device class to use rather than the detected one.
+//	primary_affinity -- Optional; the Ceph primary affinity of the OSD, between 0 and 1.
 func AddOSD(ctx context.Context, config map[string]string) error {
 	// Validate the class before touching the drive.
 	if config["device_class"] != "" && !deviceClassRegexp.MatchString(config["device_class"]) {
 		return errors.New("invalid device class '" + config["device_class"] + "'")
+	}
+
+	primaryAffinity := "1"
+
+	if config["primary_affinity"] != "" {
+		value, err := strconv.ParseFloat(config["primary_affinity"], 64)
+		if err != nil || value < 0 || value > 1 {
+			return errors.New("invalid primary affinity '" + config["primary_affinity"] + "'")
+		}
+
+		primaryAffinity = strconv.FormatFloat(value, 'f', -1, 64)
 	}
 
 	incusClient, err := incus.ConnectIncusUnixWithContext(ctx, "", nil)
@@ -356,9 +370,10 @@ func AddOSD(ctx context.Context, config map[string]string) error {
 
 		// Create the new OSD instance.
 		return deployCephContainer(ctx, server.Environment.ServerName, containerName, "ceph-osd.sh", &osdCreationInfo{
-			Host:        server.Environment.ServerName,
-			DeviceID:    encryptedDeviceID,
-			DeviceClass: deviceClass,
+			Host:            server.Environment.ServerName,
+			DeviceID:        encryptedDeviceID,
+			DeviceClass:     deviceClass,
+			PrimaryAffinity: primaryAffinity,
 		})
 	}
 
@@ -416,8 +431,9 @@ func AddOSD(ctx context.Context, config map[string]string) error {
 
 	// Provision the new OSD.
 	return execCephScript(incusClient, containerName, "ceph-osd.sh", shTemplate{
-		DEVICE_CLASS: deviceClass,
-		DEVICE_PATH:  devicePath,
+		DEVICE_CLASS:     deviceClass,
+		DEVICE_PATH:      devicePath,
+		PRIMARY_AFFINITY: primaryAffinity,
 	})
 }
 
@@ -919,8 +935,9 @@ func deployCephContainer(ctx context.Context, incusTarget string, cephContainerN
 		_ = file.Close()
 	case "ceph-osd.sh":
 		templateVars = shTemplate{
-			DEVICE_CLASS: osd.DeviceClass,
-			DEVICE_PATH:  "/dev/ceph-1",
+			DEVICE_CLASS:     osd.DeviceClass,
+			DEVICE_PATH:      "/dev/ceph-1",
+			PRIMARY_AFFINITY: osd.PrimaryAffinity,
 		}
 
 		cephConfigFiles, err := getCephClusterConfigFiles(ctx)

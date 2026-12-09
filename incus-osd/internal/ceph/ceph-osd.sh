@@ -23,6 +23,9 @@ ceph-osd --mkfs --no-mon-config -i "${ID}"
 # Fix permissions
 chown -R ceph:ceph /var/lib/ceph/osd/
 
+# Set the primary affinity
+ceph osd primary-affinity "${ID}" {{.PRIMARY_AFFINITY}}
+
 # Start the OSD
 systemctl enable --now "ceph-osd@${ID}"
 
