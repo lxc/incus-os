@@ -45,6 +45,7 @@ incus admin os application action incus -d '{"action":"ceph-add-drive","config":
 
 * `device_id`: The device ID of the raw block device to be used by the OSD.
 * `device_class`: The Ceph device class to assign to the OSD. If not specified, it's detected from the drive as `nvme`, `ssd` or `hdd`.
+* `primary_affinity`: The Ceph primary affinity to assign to the OSD, between `0` and `1`. Defaults to `1`.
 
 ## Updating deployed Ceph version
 
