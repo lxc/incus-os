@@ -91,13 +91,16 @@ func renderSMARTMetrics(drives []api.SystemStorageDrive) string {
 		}{
 			{"smartmon_power_on_hours_raw_value", "Hours the drive has been powered on", drive.SMART.PowerOnHours},
 			{"smartmon_temperature_celsius_raw_value", "Drive temperature in Celsius", drive.SMART.TemperatureCelsius},
-			{"smartmon_percentage_used_raw_value", "NVMe estimated percentage of rated life used", drive.SMART.PercentageUsed},
+			{"smartmon_percentage_used_raw_value", "Estimated percentage of rated life used", drive.SMART.PercentageUsed},
 			{"smartmon_available_spare_raw_value", "NVMe remaining spare capacity percentage", drive.SMART.AvailableSpare},
 			{"smartmon_data_units_read_raw_value", "NVMe data units read (512000 bytes each)", drive.SMART.DataUnitsRead},
 			{"smartmon_data_units_written_raw_value", "NVMe data units written (512000 bytes each)", drive.SMART.DataUnitsWritten},
 			{"smartmon_raw_read_error_rate_raw_value", "ATA raw read error rate", drive.SMART.RawReadErrorRate},
 			{"smartmon_seek_error_rate_raw_value", "ATA seek error rate", drive.SMART.SeekErrorRate},
 			{"smartmon_reallocated_sector_ct_raw_value", "ATA reallocated sectors count", drive.SMART.ReallocatedSectors},
+			{"smartmon_media_errors_raw_value", "Uncorrectable media errors", drive.SMART.MediaErrors},
+			{"smartmon_crc_errors_raw_value", "ATA interface CRC errors", drive.SMART.CRCErrors},
+			{"smartmon_unsafe_shutdowns_raw_value", "Unsafe shutdowns", drive.SMART.UnsafeShutdowns},
 		}
 
 		for _, attr := range optional {
