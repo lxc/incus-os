@@ -101,13 +101,16 @@ func Check(ctx context.Context, s *state.State) error {
 // of any defined maintenance windows. The provider's cache is forceably cleared
 // to ensure the very latest updates are available. Typically this should one be
 // called in response to a user specifically requesting an update check.
-func CheckWithEmptyCache(ctx context.Context, s *state.State) error {
-	err := CheckSecureBoot(ctx, s, true, false)
-	if err != nil {
-		return err
+// Secure Boot key updates can be skipped for systems where they must be applied manually.
+func CheckWithEmptyCache(ctx context.Context, s *state.State, skipSecureBoot bool) error {
+	if !skipSecureBoot {
+		err := CheckSecureBoot(ctx, s, true, false)
+		if err != nil {
+			return err
+		}
 	}
 
-	err = CheckApplications(ctx, s, nil, true, false)
+	err := CheckApplications(ctx, s, nil, true, false)
 	if err != nil {
 		return err
 	}

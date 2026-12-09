@@ -983,7 +983,7 @@ func startActionHandler(ctx context.Context, s *state.State) {
 
 			goto waitSignal
 		case <-s.TriggerUpdate:
-			err := update.CheckWithEmptyCache(ctx, s)
+			err := update.CheckWithEmptyCache(ctx, s, false)
 			if err != nil {
 				slog.ErrorContext(ctx, "Failed to check for updates", "err", err)
 			}
