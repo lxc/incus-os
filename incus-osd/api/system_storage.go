@@ -164,6 +164,9 @@ type SystemStorageDriveSMART struct {
 	RawReadErrorRate   int `json:"raw_read_error_rate,omitempty" yaml:"raw_read_error_rate,omitempty"`
 	SeekErrorRate      int `json:"seek_error_rate,omitempty"     yaml:"seek_error_rate,omitempty"`
 	ReallocatedSectors int `json:"reallocated_sectors,omitempty" yaml:"reallocated_sectors,omitempty"`
+	MediaErrors        int `json:"media_errors,omitempty"        yaml:"media_errors,omitempty"`
+	CRCErrors          int `json:"crc_errors,omitempty"          yaml:"crc_errors,omitempty"`
+	UnsafeShutdowns    int `json:"unsafe_shutdowns,omitempty"    yaml:"unsafe_shutdowns,omitempty"`
 }
 
 // SystemStorageWipe defines a struct with information about what drive to wipe.
