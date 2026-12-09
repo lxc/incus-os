@@ -107,7 +107,7 @@ The new addresses are applied to the cluster database when Incus starts. A serve
 
 The Incus application supports the following debug actions:
 
-* `get-logs`: Returns a `.tar.gz` of the content of `/run/incus` and `/var/log/incus`
+* `get-logs`: Returns a `.tar.gz` of the content of `/run/incus`, `/var/log/incus` and if set, the volume specified in `storage.logs_volume`.
 
 You can run debug actions using:
 
