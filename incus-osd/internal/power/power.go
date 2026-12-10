@@ -35,6 +35,8 @@ var frequencyBoostingControls = []frequencyBoostingControl{
 	{path: cpufreqBoostPath, disabledValue: "0", enabledValue: "1"},
 }
 
+const cpu0IdlePath = "/sys/devices/system/cpu/cpu0/cpuidle/"
+
 // ErrInvalidConfig is returned when the configuration doesn't pass the validation check.
 var ErrInvalidConfig = errors.New("invalid power configuration")
 
@@ -63,6 +65,7 @@ func ApplyPowerConfiguration(ctx context.Context, config api.SystemPowerConfig) 
 	reverter.Add(func() {
 		_ = applyCPUScalingGovernor(currentState.CPU.ScalingGovernor)
 		_ = applyCPUEnergyPerformancePreference(currentState.CPU.EnergyPerformancePreference)
+		_ = applyCPUMaxIdleState(currentState.CPU.MaxIdleState)
 
 		if screenConfigChanged {
 			_ = applyScreenBlankTimeout(currentState.Screen.BlankTimeout)
@@ -124,6 +127,11 @@ func validatePowerConfigurationCPU(config api.SystemPowerConfigCPU) error {
 		return err
 	}
 
+	err = validateCPUMaxIdleState(config.MaxIdleState)
+	if err != nil {
+		return err
+	}
+
 	// Check against the running governor when the configuration doesn't set one.
 	if config.ScalingGovernor == "" && config.EnergyPerformancePreference != "" {
 		runningScalingGovernor, err := readSysfsString(cpu0FreqPath + "scaling_governor")
@@ -176,6 +184,99 @@ func applyPowerConfigurationCPU(config api.SystemPowerConfigCPU) error {
 	err = applyCPUFrequencyBoosting(config.FrequencyBoosting)
 	if err != nil {
 		return err
+	}
+
+	// Apply CPU max idle state config.
+	err = applyCPUMaxIdleState(config.MaxIdleState)
+	if err != nil {
+		return err
+	}
+
+	return nil
+}
+
+// getCPUIdleStates returns the idle states of the first CPU, shallowest first.
+func getCPUIdleStates() ([]string, error) {
+	states := []string{}
+
+	for i := 0; ; i++ {
+		name, err := readSysfsString(fmt.Sprintf("%sstate%d/name", cpu0IdlePath, i))
+		if err != nil {
+			return nil, err
+		}
+
+		if name == "" {
+			break
+		}
+
+		states = append(states, name)
+	}
+
+	return states, nil
+}
+
+// getCPUMaxIdleState returns the deepest enabled idle state of the first CPU.
+func getCPUMaxIdleState(states []string) (string, error) {
+	maxState := ""
+
+	for i, name := range states {
+		disabled, err := readSysfsString(fmt.Sprintf("%sstate%d/disable", cpu0IdlePath, i))
+		if err != nil {
+			return "", err
+		}
+
+		if disabled == "0" {
+			maxState = name
+		}
+	}
+
+	return maxState, nil
+}
+
+// validateCPUMaxIdleState returns an error if the provided idle state isn't available.
+func validateCPUMaxIdleState(state string) error {
+	if state == "" {
+		return nil
+	}
+
+	states, err := getCPUIdleStates()
+	if err != nil {
+		return err
+	}
+
+	if len(states) == 0 {
+		return fmt.Errorf("%w: max idle state is not available on this system", ErrInvalidConfig)
+	}
+
+	if !slices.Contains(states, state) {
+		return fmt.Errorf("%w: max idle state %q is not available (available: %s)", ErrInvalidConfig, state, strings.Join(states, ", "))
+	}
+
+	return nil
+}
+
+// applyCPUMaxIdleState disables the idle states deeper than the provided one on all CPUs.
+func applyCPUMaxIdleState(state string) error {
+	if state == "" {
+		return nil
+	}
+
+	states, err := getCPUIdleStates()
+	if err != nil {
+		return err
+	}
+
+	disable := "0"
+
+	for i, name := range states {
+		err := writeSysfs(fmt.Sprintf("/sys/devices/system/cpu/cpu*/cpuidle/state%d/disable", i), disable)
+		if err != nil {
+			return err
+		}
+
+		if name == state {
+			disable = "1"
+		}
 	}
 
 	return nil
@@ -313,6 +414,16 @@ func getPowerStateCPU() (api.SystemPowerStateCPU, error) {
 		}
 	}
 
+	availableIdleStates, err := getCPUIdleStates()
+	if err != nil {
+		return api.SystemPowerStateCPU{}, err
+	}
+
+	maxIdleState, err := getCPUMaxIdleState(availableIdleStates)
+	if err != nil {
+		return api.SystemPowerStateCPU{}, err
+	}
+
 	return api.SystemPowerStateCPU{
 		ScalingDriver:                         scalingDriver,
 		ScalingGovernor:                       scalingGovernor,
@@ -320,6 +431,8 @@ func getPowerStateCPU() (api.SystemPowerStateCPU, error) {
 		EnergyPerformancePreference:           energyPerformancePreference,
 		EnergyPerformanceAvailablePreferences: energyPerformanceAvailablePreferences,
 		FrequencyBoosting:                     frequencyBoosting,
+		MaxIdleState:                          maxIdleState,
+		AvailableIdleStates:                   availableIdleStates,
 	}, nil
 }
 
