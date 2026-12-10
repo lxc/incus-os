@@ -15,8 +15,9 @@ type ServiceCephKeyring struct {
 
 // ServiceCephConfig represents additional configuration for the Ceph service.
 type ServiceCephConfig struct {
-	Enabled  bool                          `json:"enabled"  yaml:"enabled"`
-	Clusters map[string]ServiceCephCluster `json:"clusters" yaml:"clusters"`
+	Enabled       bool                          `json:"enabled"          yaml:"enabled"`
+	Clusters      map[string]ServiceCephCluster `json:"clusters"         yaml:"clusters"`
+	OSDTrimOnBoot bool                          `json:"osd_trim_on_boot" yaml:"osd_trim_on_boot"`
 }
 
 // ServiceCephState represents state for the Ceph service. This largely matches most of the
