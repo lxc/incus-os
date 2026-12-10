@@ -45,6 +45,7 @@ type shTemplate struct {
 	INST_IPV6        string //nolint:revive
 	NET_IPV6         string //nolint:revive
 	INST_NAME        string //nolint:revive
+	OSD_TRIM         string //nolint:revive
 	PRIMARY_AFFINITY string //nolint:revive
 }
 
@@ -429,12 +430,50 @@ func AddOSD(ctx context.Context, config map[string]string) error {
 		return err
 	}
 
+	err = applyOSDTrim(incusClient, containerName)
+	if err != nil {
+		return err
+	}
+
 	// Provision the new OSD.
 	return execCephScript(incusClient, containerName, "ceph-osd.sh", shTemplate{
 		DEVICE_CLASS:     deviceClass,
 		DEVICE_PATH:      devicePath,
 		PRIMARY_AFFINITY: primaryAffinity,
 	})
+}
+
+// ConfigureOSDTrim sets whether the OSDs of the local server trim their free space on boot.
+func ConfigureOSDTrim(ctx context.Context, enabled bool) error {
+	incusClient, err := incus.ConnectIncusUnixWithContext(ctx, "", nil)
+	if err != nil {
+		return err
+	}
+
+	// Nothing to configure if Incus isn't running.
+	server, _, err := incusClient.GetServer()
+	if err != nil {
+		return nil //nolint:nilerr
+	}
+
+	incusClient = incusClient.UseProject(projectName)
+	containerName := "ceph-osd-" + server.Environment.ServerName
+
+	// Nothing to configure if the server has no running OSD instance.
+	instance, _, err := incusClient.GetInstance(containerName)
+	if err != nil {
+		if incusapi.StatusErrorCheck(err, http.StatusNotFound) {
+			return nil
+		}
+
+		return err
+	}
+
+	if instance.StatusCode != incusapi.Running {
+		return nil
+	}
+
+	return execCephScript(incusClient, containerName, "ceph-osd-trim.sh", shTemplate{OSD_TRIM: strconv.FormatBool(enabled)})
 }
 
 // RefreshCephOCIImages refreshes the OCI image used by the Ceph containers.
@@ -986,6 +1025,11 @@ func deployCephContainer(ctx context.Context, incusTarget string, cephContainerN
 		if err != nil {
 			return err
 		}
+
+		err = applyOSDTrim(incusClient, cephContainerName)
+		if err != nil {
+			return err
+		}
 	}
 
 	// Execute the configuration script.
@@ -1334,10 +1378,34 @@ func refreshCephOCIImage(ctx context.Context, containerName string, imageAlias s
 			return err
 		}
 
+		err = applyOSDTrim(incusClient, containerName)
+		if err != nil {
+			return err
+		}
+
 		return execCephScript(incusClient, containerName, "ceph-refresh-osd.sh", shTemplate{})
 	}
 
 	return execCephScript(incusClient, containerName, "ceph-refresh.sh", shTemplate{INST_NAME: containerName})
+}
+
+// applyOSDTrim applies the trim configuration of the Ceph service to an OSD instance.
+func applyOSDTrim(incusClient incus.InstanceServer, containerName string) error {
+	cephService := api.ServiceCeph{}
+
+	resp, _, err := incusClient.RawQuery("GET", "/os/1.0/services/ceph?target="+strings.TrimPrefix(containerName, "ceph-osd-"), nil, "")
+	if err != nil {
+		return err
+	} else if resp.StatusCode != http.StatusOK {
+		return errors.New("bad response: " + resp.Error)
+	}
+
+	err = json.Unmarshal(resp.Metadata, &cephService)
+	if err != nil {
+		return err
+	}
+
+	return execCephScript(incusClient, containerName, "ceph-osd-trim.sh", shTemplate{OSD_TRIM: strconv.FormatBool(cephService.Config.OSDTrimOnBoot)})
 }
 
 // Return a list of Incus servers that currently host an OSD.

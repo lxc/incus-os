@@ -13,6 +13,7 @@ import (
 	"github.com/lxc/incus/v7/shared/subprocess"
 
 	"github.com/lxc/incus-os/incus-osd/api"
+	"github.com/lxc/incus-os/incus-osd/internal/ceph"
 	"github.com/lxc/incus-os/incus-osd/internal/state"
 )
 
@@ -67,12 +68,18 @@ func (n *Ceph) Update(ctx context.Context, req any) error {
 	}
 
 	// Update the configuration.
+	trimChanged := n.state.Services.Ceph.Config.OSDTrimOnBoot != newState.Config.OSDTrimOnBoot
 	n.state.Services.Ceph.Config = newState.Config
 
 	// Bring the service back up.
 	err = n.Start(ctx)
 	if err != nil {
 		return err
+	}
+
+	// Apply the trim configuration to the local OSDs.
+	if trimChanged {
+		return ceph.ConfigureOSDTrim(ctx, newState.Config.OSDTrimOnBoot)
 	}
 
 	return nil
