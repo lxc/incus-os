@@ -1,0 +1,2 @@
+# Skip cache flushes on NVMe drives which have their volatile write cache disabled.
+ACTION=="add|change", SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", KERNEL=="nvme*n*", KERNEL!="nvme*c*n*", ATTR{queue/write_cache}=="write back", PROGRAM="/usr/sbin/nvme get-feature $devnode -f 6", RESULT=="*Current value:*00000000", ATTR{queue/write_cache}="write through"
