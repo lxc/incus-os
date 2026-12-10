@@ -53,6 +53,7 @@ The following configuration options can be set:
    * `scaling_governor`: Optional; the CPU frequency scaling governor to use, must be one of the governors supported by the kernel.
    * `energy_performance_preference`: Optional; the CPU energy performance preference to use, must be one of the preferences supported by the kernel. Only available with drivers that support it. When `scaling_governor` is `performance`, this must be unset or set to `performance` as well.
    * `frequency_boosting`: Optional; `enabled` or `disabled` to control CPU frequency boosting, such as Intel Turbo Boost or AMD Core Performance Boost. Only available on systems that support it, in which case the current setting is shown in the state.
+   * `max_idle_state`: Optional; the deepest idle state the CPUs may enter, must be one of the idle states listed in `available_idle_states`. Deeper states are disabled, which lowers wake-up latency at the cost of a higher idle power draw.
 * `screen`: Change screen related power management configuration.
    * `blank_timeout`: Optional; the number of minutes without keyboard input, after which the console screen is turned off; can only be set between 0 and 60. Pressing a key turns the screen back on. Setting it to 0 disables blanking.
 
@@ -74,6 +75,14 @@ Run all the CPUs at full performance:
 config:
   cpu:
     scaling_governor: "performance"
+```
+
+Keep the CPUs out of idle states deeper than `C1`:
+
+```yaml
+config:
+  cpu:
+    max_idle_state: "C1"
 ```
 
 Turn off the screen after 10 minutes without keyboard input:
