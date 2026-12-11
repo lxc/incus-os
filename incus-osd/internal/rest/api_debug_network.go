@@ -181,7 +181,7 @@ func (*Server) apiDebugNetwork(w http.ResponseWriter, r *http.Request) {
 	urls := []string{}
 
 	for _, debug := range []string{":dump-traffic", ":ping", ":speed-test", ":trace", "conntrack", "firewall", "routes", "sockets"} {
-		debugURL, _ := url.JoinPath(endpoint, debug)
+		debugURL, _ := url.JoinPath(endpoint, url.PathEscape(debug))
 		urls = append(urls, debugURL)
 	}
 

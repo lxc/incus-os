@@ -72,7 +72,7 @@ func (*Server) apiDebug(w http.ResponseWriter, r *http.Request) {
 	urls := []string{}
 
 	for _, debug := range []string{"kernel", "log", "lvm", "network", "processes", "report", ":run-script", "secureboot", "storage"} {
-		debugURL, _ := url.JoinPath(endpoint, debug)
+		debugURL, _ := url.JoinPath(endpoint, url.PathEscape(debug))
 		urls = append(urls, debugURL)
 	}
 
@@ -440,7 +440,7 @@ func (*Server) apiDebugSecureBoot(w http.ResponseWriter, r *http.Request) {
 	urls := []string{}
 
 	for _, debug := range []string{"event-log"} {
-		debugURL, _ := url.JoinPath(endpoint, debug)
+		debugURL, _ := url.JoinPath(endpoint, url.PathEscape(debug))
 		urls = append(urls, debugURL)
 	}
 

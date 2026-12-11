@@ -63,7 +63,7 @@ func (s *Server) apiServices(w http.ResponseWriter, r *http.Request) {
 	urls := []string{}
 
 	for _, service := range names {
-		serviceURL, _ := url.JoinPath(endpoint, service)
+		serviceURL, _ := url.JoinPath(endpoint, url.PathEscape(service))
 		urls = append(urls, serviceURL)
 	}
 

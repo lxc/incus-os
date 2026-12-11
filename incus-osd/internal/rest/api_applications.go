@@ -110,7 +110,7 @@ func (s *Server) apiApplications(w http.ResponseWriter, r *http.Request) {
 		urls := make([]string, 0, len(names))
 
 		for _, application := range names {
-			appURL, _ := url.JoinPath(endpoint, application)
+			appURL, _ := url.JoinPath(endpoint, url.PathEscape(application))
 			urls = append(urls, appURL)
 		}
 

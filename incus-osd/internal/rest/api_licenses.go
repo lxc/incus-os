@@ -66,7 +66,7 @@ func (*Server) apiLicenses(w http.ResponseWriter, r *http.Request) {
 	urls := []string{}
 
 	for _, name := range info.Names() {
-		licenseURL, _ := url.JoinPath(endpoint, name)
+		licenseURL, _ := url.JoinPath(endpoint, url.PathEscape(name))
 		urls = append(urls, licenseURL)
 	}
 

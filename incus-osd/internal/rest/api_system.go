@@ -58,7 +58,7 @@ func (*Server) apiSystem(w http.ResponseWriter, r *http.Request) {
 	urls := []string{}
 
 	for _, system := range []string{"kernel", "logging", "network", "power", "provider", "resources", "security", "storage", "update"} {
-		systemURL, _ := url.JoinPath(endpoint, system)
+		systemURL, _ := url.JoinPath(endpoint, url.PathEscape(system))
 		urls = append(urls, systemURL)
 	}
 
