@@ -71,7 +71,8 @@ func ApplyKernelConfiguration(ctx context.Context, config api.SystemKernelConfig
 		}
 	}
 
-	return nil
+	// Apply the interrupt balancing setting.
+	return ApplyInterruptBalancing(ctx, config.CPU != nil && config.CPU.InterruptBalancing)
 }
 
 // sriovLinkUpDrivers lists the network drivers that require the physical link to be
