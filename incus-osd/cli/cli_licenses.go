@@ -167,7 +167,7 @@ func (c *cmdAdminOSLicenseShow) run(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	fmt.Print(license.Content) //nolint:forbidigo
+	_, _ = fmt.Print(license.Content) //nolint:forbidigo
 
 	return nil
 }

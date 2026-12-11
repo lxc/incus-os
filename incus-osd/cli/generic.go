@@ -392,11 +392,11 @@ func (c *cmdGenericRun) run(cmd *cobra.Command, args []string) error {
 	}
 
 	if c.entity != "" {
-		apiURL = apiURL.JoinPath(resource)
+		apiURL = apiURL.JoinPath(url.PathEscape(resource))
 	}
 
 	if c.action != "" {
-		apiURL = apiURL.JoinPath("/:" + c.action)
+		apiURL = apiURL.JoinPath(":" + url.PathEscape(c.action))
 	}
 
 	values := apiURL.Query()
