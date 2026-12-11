@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -71,12 +72,85 @@ func (*Server) apiDebug(w http.ResponseWriter, r *http.Request) {
 
 	urls := []string{}
 
-	for _, debug := range []string{"kernel", "log", "lvm", "network", "processes", "report", ":run-script", "secureboot", "storage"} {
+	for _, debug := range []string{"interrupts", "kernel", "log", "lvm", "network", "processes", "report", ":run-script", "secureboot", "storage"} {
 		debugURL, _ := url.JoinPath(endpoint, url.PathEscape(debug))
 		urls = append(urls, debugURL)
 	}
 
 	_ = response.SyncResponse(true, urls).Render(w)
+}
+
+// swagger:operation GET /1.0/debug/interrupts debug debug_get_interrupts
+//
+//	Get the interrupt distribution
+//
+//	Return the device interrupts with their affinity and the number of times each CPU handled them, either since boot or over a sampling duration.
+//
+//	---
+//	produces:
+//	  - application/json
+//	parameters:
+//	  - in: query
+//	    name: duration
+//	    description: Sampling duration in seconds (up to 300), counts are since boot when unset or zero
+//	    required: false
+//	    type: integer
+//	responses:
+//	  "200":
+//	    description: Interrupt distribution
+//	    schema:
+//	      type: object
+//	      description: Sync response
+//	      properties:
+//	        type:
+//	          description: Response type
+//	          example: sync
+//	          type: string
+//	        status:
+//	          type: string
+//	          description: Status description
+//	          example: Success
+//	        status_code:
+//	          type: integer
+//	          description: Status code
+//	          example: 200
+//	        metadata:
+//	          $ref: "#/definitions/DebugInterrupts"
+//	  "400":
+//	    $ref: "#/responses/BadRequest"
+//	  "500":
+//	    $ref: "#/responses/InternalServerError"
+func (*Server) apiDebugInterrupts(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+
+	if r.Method != http.MethodGet {
+		_ = response.NotImplemented(nil).Render(w)
+
+		return
+	}
+
+	duration := 0
+
+	value := r.FormValue("duration")
+	if value != "" {
+		var err error
+
+		duration, err = strconv.Atoi(value)
+		if err != nil || duration < 0 || duration > 300 {
+			_ = response.BadRequest(errors.New("invalid duration")).Render(w)
+
+			return
+		}
+	}
+
+	info, err := kernel.GetInterrupts(r.Context(), duration)
+	if err != nil {
+		_ = response.InternalError(err).Render(w)
+
+		return
+	}
+
+	_ = response.SyncResponse(true, info).Render(w)
 }
 
 // swagger:operation GET /1.0/debug/kernel debug debug_get_kernel
