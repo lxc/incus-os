@@ -959,6 +959,8 @@ func GetStorageInfo(ctx context.Context) (api.SystemStorageState, []api.SystemSt
 			Multipath:       IsMultipathDevice(ctx, drive.KName),
 			Removable:       drive.RM,
 			Remote:          isRemote,
+			Transport:       driveTransport(filepath.Base(drive.KName)),
+			Queue:           getDriveQueue(filepath.Base(drive.KName)),
 			WWN:             wwn,
 			WWNID:           wwnID,
 			SMART:           smart.status(),
