@@ -16,6 +16,7 @@ import (
 	"github.com/lxc/incus/v7/shared/subprocess"
 	"github.com/lxc/incus/v7/shared/units"
 	"github.com/vishvananda/netlink"
+	"golang.org/x/sys/unix"
 
 	"github.com/lxc/incus-os/incus-osd/api"
 	"github.com/lxc/incus-os/incus-osd/internal/systemd"
@@ -592,6 +593,21 @@ func updateSysctlConfig(ctx context.Context, netConfig *api.SystemKernelConfigNe
 	}
 
 	_, err = fmt.Fprintf(fd, "vm.swappiness = %d\nvm.page-cluster = %d\n", swappiness, pageCluster)
+	if err != nil {
+		return err
+	}
+
+	// Cap the writeback thresholds, the percentage based defaults are far too high on large memory systems.
+	var info unix.Sysinfo_t
+
+	err = unix.Sysinfo(&info)
+	if err != nil {
+		return err
+	}
+
+	memory := info.Totalram * uint64(info.Unit)
+
+	_, err = fmt.Fprintf(fd, "vm.dirty_background_bytes = %d\nvm.dirty_bytes = %d\n", min(memory/10, 256<<20), min(memory/5, 1<<30))
 	if err != nil {
 		return err
 	}
