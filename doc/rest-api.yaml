@@ -1621,6 +1621,9 @@ definitions:
             id:
                 type: string
                 x-go-name: ID
+            is_swap:
+                type: boolean
+                x-go-name: IsSwap
             member_pool:
                 type: string
                 x-go-name: MemberPool
@@ -4428,6 +4431,35 @@ paths:
             summary: Update system storage configuration
             tags:
                 - system
+    /1.0/system/storage/:add-swap-device:
+        post:
+            consumes:
+                - application/json
+            description: |-
+                Wipes and encrypts a raw drive using a random LUKS key, then formats it for use as a swap partition.
+                Existing data on the drive will be opportunistically wiped via `blkdiscard` unless "secure_wipe" is true,
+                which will guarantee all data is erased. On large spinning drives that don't support `blkdiscard`, securely
+                wiping the drive may take a very long time.
+            operationId: system_post_storage_add_swap_device
+            parameters:
+                - description: The drive to be used as an encrypted swap device
+                  in: body
+                  name: configuration
+                  required: true
+                  schema:
+                    $ref: '#/definitions/SystemStorageEncrypt'
+            produces:
+                - application/json
+            responses:
+                "200":
+                    $ref: '#/responses/EmptySyncResponse'
+                "400":
+                    $ref: '#/responses/BadRequest'
+                "500":
+                    $ref: '#/responses/InternalServerError'
+            summary: Add an encrypted swap device
+            tags:
+                - system
     /1.0/system/storage/:cleanup-root:
         post:
             description: Attempts to free up space on the root partition by clearing old logs and cached files.
@@ -4608,6 +4640,35 @@ paths:
                 "500":
                     $ref: '#/responses/InternalServerError'
             summary: Import an existing storage pool
+            tags:
+                - system
+    /1.0/system/storage/:remove-swap-device:
+        post:
+            consumes:
+                - application/json
+            description: |-
+                Deactivates and removes an existing encrypted swap device. Existing data on the drive will be
+                opportunistically wiped via `blkdiscard` unless "secure_wipe" is true, which will guarantee all data
+                is erased. On large spinning drives that don't support `blkdiscard`, securely wiping the drive may
+                take a very long time.
+            operationId: system_post_storage_remove_swap_device
+            parameters:
+                - description: The encrypted swap device to deactivate and remove
+                  in: body
+                  name: configuration
+                  required: true
+                  schema:
+                    $ref: '#/definitions/SystemStorageEncrypt'
+            produces:
+                - application/json
+            responses:
+                "200":
+                    $ref: '#/responses/EmptySyncResponse'
+                "400":
+                    $ref: '#/responses/BadRequest'
+                "500":
+                    $ref: '#/responses/InternalServerError'
+            summary: Remove an encrypted swap device
             tags:
                 - system
     /1.0/system/storage/:rescan-scsi:
