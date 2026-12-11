@@ -38,6 +38,8 @@ var projectName = "internal"
 
 var deviceClassRegexp = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 
+var ociTagMajorRegexp = regexp.MustCompile(`:v(\d+)`)
+
 type shTemplate struct {
 	DEVICE_CLASS     string //nolint:revive
 	DEVICE_PATH      string //nolint:revive
@@ -47,6 +49,8 @@ type shTemplate struct {
 	INST_NAME        string //nolint:revive
 	OSD_TRIM         string //nolint:revive
 	PRIMARY_AFFINITY string //nolint:revive
+	REFRESH_FAILED   string //nolint:revive
+	TARGET_MAJOR     string //nolint:revive
 }
 
 type clusterConfigFiles struct {
@@ -488,6 +492,8 @@ func ConfigureOSDTrim(ctx context.Context, enabled bool) error {
 //	oci_tag -- Optional; if specified, set the Ceph OCI image tag to the provided value.
 //	           This is useful for performing major version updates, such as from v19 to
 //	           v20, or pinning to an exact version.
+//	force   -- Optional; if "true", don't wait for Ceph to report that a container can be
+//	           safely stopped before rebuilding it.
 func RefreshCephOCIImages(ctx context.Context, config map[string]string) error {
 	// Temporarily add /opt/incus/bin to $PATH so the skopeo binary bundled with Incus
 	// can be found. We don't just add /opt/incus/bin to the incus-osd service definition
@@ -574,15 +580,51 @@ func RefreshCephOCIImages(ctx context.Context, config map[string]string) error {
 		return nil
 	}
 
-	// Rebuild all the containers.
+	// Prepare the cluster for the refresh.
+	targetMajor := ""
+
+	match := ociTagMajorRegexp.FindStringSubmatch(imageAlias)
+	if match != nil {
+		targetMajor = match[1]
+	}
+
+	err = execCephScript(incusClient, cephControlContainerNames[0], "ceph-refresh-begin.sh", shTemplate{TARGET_MAJOR: targetMajor})
+	if err == nil {
+		err = rebuildCephContainers(ctx, incusClient, cephContainers, imageAlias, config["force"] == "true")
+	}
+
+	if err != nil {
+		_ = execCephScript(incusClient, cephControlContainerNames[0], "ceph-refresh-end.sh", shTemplate{REFRESH_FAILED: "true"})
+
+		return err
+	}
+
+	return execCephScript(incusClient, cephControlContainerNames[0], "ceph-refresh-end.sh", shTemplate{})
+}
+
+// rebuildCephContainers rebuilds the Ceph containers one at a time.
+func rebuildCephContainers(ctx context.Context, incusClient incus.InstanceServer, cephContainers []string, imageAlias string, force bool) error {
+	// Only keep the active MDS daemons across a major version change.
+	for _, containerName := range cephControlContainerNames {
+		err := execCephScript(incusClient, containerName, "ceph-refresh-mds.sh", shTemplate{INST_NAME: containerName})
+		if err != nil {
+			return err
+		}
+	}
+
 	for _, containerName := range cephContainers {
+		// Wait for Ceph to tolerate the container going down.
+		if !force {
+			err := execCephScript(incusClient, containerName, "ceph-refresh-wait.sh", shTemplate{INST_NAME: containerName})
+			if err != nil {
+				return err
+			}
+		}
+
 		err := refreshCephOCIImage(ctx, containerName, imageAlias)
 		if err != nil {
 			return err
 		}
-
-		// Sleep a few seconds to allow Ceph to stabilize its state.
-		time.Sleep(10 * time.Second)
 	}
 
 	return nil
