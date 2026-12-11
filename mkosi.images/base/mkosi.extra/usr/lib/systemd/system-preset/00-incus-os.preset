@@ -1,3 +1,6 @@
+# Interrupt balancing
+disable irqbalance.service
+
 # iSCSI
 disable iscsid.service
 disable iscsid.socket
