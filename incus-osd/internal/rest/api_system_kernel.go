@@ -78,6 +78,9 @@ func (s *Server) apiSystemKernel(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
+		// Get the memory management settings.
+		kernel.RefreshMemoryState(&s.state.System.Kernel.State)
+
 		// Get the clock source.
 		err = kernel.GetClockSource(&s.state.System.Kernel.State)
 		if err != nil {
