@@ -29,6 +29,12 @@ import (
 // espKeysPath is where certificates are offered for manual enrollment.
 const espKeysPath = "/boot/keys"
 
+// Systems managed by Operations Center frequently have their SecureBoot state queried. If such a system
+// also has a bad certificate in the PK, KEK, db, or dbx variables, the log quickly gets spammed by
+// repeated warnings. So, suppress those warnings after three notifications. In theory we could setup a
+// custom log handler for slog, but that seems a bit overkill for just this one use case.
+var numCertWarnings = 0
+
 // GetCertificatesAndHashesFromVar returns a list of certificates and hashes currently in a given EFI variable.
 func GetCertificatesAndHashesFromVar(varName string) ([]*x509.Certificate, [][]byte, error) {
 	var certs []*x509.Certificate
@@ -94,18 +100,39 @@ func GetCertificatesAndHashesFromVar(varName string) ([]*x509.Certificate, [][]b
 	// Some consumer-grade manufacturers ship invalid Secure Boot certificates. Unfortunately, sometimes
 	// they are required for hardware such as storage or video cards to work. Since they are already in
 	// the PK/KEK/db EFI variable we still process them, but log a warning each time we do.
-	for _, cert := range certs {
-		if cert.SerialNumber.Sign() < 0 {
-			slog.Warn(fmt.Sprintf("Secure Boot variable '%s' contains invalid certificate '%s': serial number is negative", varName, cert.Subject))
-		}
+	//
+	// To prevent spamming the system logs and TUI, after three rounds of warnings, don't print any further
+	// ones until the system is restarted.
+	printedWarning := false
 
-		switch publicKey := cert.PublicKey.(type) {
-		case *rsa.PublicKey:
-			if publicKey.Size()*8 > 2048 {
-				slog.Warn(fmt.Sprintf("Secure Boot variable '%s' contains invalid certificate '%s': RSA key length %d is greater than 2048 bits", varName, cert.Subject, publicKey.Size()*8))
+	if numCertWarnings < 3 {
+		for _, cert := range certs {
+			if cert.SerialNumber.Sign() < 0 {
+				slog.Warn(fmt.Sprintf("Secure Boot variable '%s' contains invalid certificate '%s': serial number is negative", varName, cert.Subject))
+
+				printedWarning = true
 			}
-		default:
-			slog.Warn(fmt.Sprintf("Secure Boot variable '%s' contains invalid certificate '%s': expected a RSA key, got %s", varName, cert.Subject, cert.PublicKeyAlgorithm))
+
+			switch publicKey := cert.PublicKey.(type) {
+			case *rsa.PublicKey:
+				if publicKey.Size()*8 > 2048 {
+					slog.Warn(fmt.Sprintf("Secure Boot variable '%s' contains invalid certificate '%s': RSA key length %d is greater than 2048 bits", varName, cert.Subject, publicKey.Size()*8))
+
+					printedWarning = true
+				}
+			default:
+				slog.Warn(fmt.Sprintf("Secure Boot variable '%s' contains invalid certificate '%s': expected a RSA key, got %s", varName, cert.Subject, cert.PublicKeyAlgorithm))
+
+				printedWarning = true
+			}
+		}
+	}
+
+	if printedWarning {
+		numCertWarnings++
+
+		if numCertWarnings == 3 {
+			slog.Warn("Further warnings about invalid Secure Boot certificates will be suppressed until next reboot")
 		}
 	}
 
