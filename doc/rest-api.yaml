@@ -490,10 +490,16 @@ definitions:
         x-go-package: github.com/lxc/incus-os/incus-osd/api
     SystemKernelConfigMemory:
         properties:
+            numa_balancing:
+                type: string
+                x-go-name: NUMABalancing
             persistent_hugepages:
                 format: int64
                 type: integer
                 x-go-name: PersistentHugepages
+            transparent_hugepages:
+                type: string
+                x-go-name: TransparentHugepages
             zram_swap_size:
                 type: string
                 x-go-name: ZramSwapSize
@@ -598,6 +604,12 @@ definitions:
         x-go-package: github.com/lxc/incus-os/incus-osd/api
     SystemKernelStateMemory:
         properties:
+            numa_balancing:
+                type: string
+                x-go-name: NUMABalancing
+            transparent_hugepages:
+                type: string
+                x-go-name: TransparentHugepages
             zram_swap:
                 $ref: '#/definitions/SystemKernelStateMemoryZramSwap'
         title: SystemKernelStateMemory represents state for the system's kernel-level memory configuration.
