@@ -7,6 +7,32 @@ type SystemStorageConfig struct {
 	ScrubSchedule string              `json:"scrub_schedule" yaml:"scrub_schedule"`
 	TrimSchedule  string              `json:"trim_schedule"  yaml:"trim_schedule"`
 	Pools         []SystemStoragePool `incusos:"-"           json:"pools,omitempty" yaml:"pools,omitempty"`
+
+	// Overrides for the request queue settings of matching drives, applied in order.
+	DeviceRules []SystemStorageDeviceRule `json:"device_rules,omitempty" yaml:"device_rules,omitempty"`
+}
+
+// SystemStorageDeviceRuleMatch selects the drives a device rule applies to, all the set fields must match.
+type SystemStorageDeviceRuleMatch struct {
+	// Transport of the drive, as reported in the drive state.
+	Transport string `json:"transport,omitempty" yaml:"transport,omitempty"`
+	// Shell pattern matched against the vendor of the drive.
+	Vendor string `json:"vendor,omitempty" yaml:"vendor,omitempty"`
+	// Shell pattern matched against the model of the drive.
+	Model string `json:"model,omitempty" yaml:"model,omitempty"`
+	// Prefix of the WWN of the drive.
+	WWNPrefix string `json:"wwn_prefix,omitempty" yaml:"wwn_prefix,omitempty"`
+}
+
+// SystemStorageDeviceRule overrides the request queue settings of the drives it matches, unset fields are left alone.
+type SystemStorageDeviceRule struct {
+	Match SystemStorageDeviceRuleMatch `json:"match" yaml:"match"`
+
+	Scheduler    string `json:"scheduler,omitempty"      yaml:"scheduler,omitempty"`
+	WriteCache   string `json:"write_cache,omitempty"    yaml:"write_cache,omitempty"`
+	NrRequests   int    `json:"nr_requests,omitempty"    yaml:"nr_requests,omitempty"`
+	MaxSectorsKB int    `json:"max_sectors_kb,omitempty" yaml:"max_sectors_kb,omitempty"`
+	QueueDepth   int    `json:"queue_depth,omitempty"    yaml:"queue_depth,omitempty"`
 }
 
 // SystemStorageState represents additional state for the system's local storage.
@@ -141,12 +167,26 @@ type SystemStorageDrive struct {
 	Multipath       bool                     `json:"multipath"              yaml:"multipath"`
 	Removable       bool                     `json:"removable"              yaml:"removable"`
 	Remote          bool                     `json:"remote"                 yaml:"remote"`
+	Transport       string                   `json:"transport,omitempty"    yaml:"transport,omitempty"`
+	Queue           *SystemStorageDriveQueue `json:"queue,omitempty"        yaml:"queue,omitempty"`
 	WWN             string                   `json:"wwn,omitempty"          yaml:"wwn,omitempty"`
 	WWNID           string                   `json:"wwn_id,omitempty"       yaml:"wwn_id,omitempty"`
 	SMART           *SystemStorageDriveSMART `json:"smart,omitempty"        yaml:"smart,omitempty"`
 	MemberPool      string                   `json:"member_pool,omitempty"  yaml:"member_pool,omitempty"`
 	Encrypted       bool                     `json:"encrypted,omitempty"    yaml:"encrypted,omitempty"`
 	EncryptedID     string                   `json:"encrypted_id,omitempty" yaml:"encrypted_id,omitempty"`
+}
+
+// SystemStorageDriveQueue defines a struct that holds the request queue settings of a specific drive.
+type SystemStorageDriveQueue struct {
+	Scheduler    string `json:"scheduler"             yaml:"scheduler"`
+	WriteCache   string `json:"write_cache"           yaml:"write_cache"`
+	FUA          bool   `json:"fua"                   yaml:"fua"`
+	Rotational   bool   `json:"rotational"            yaml:"rotational"`
+	RqAffinity   int    `json:"rq_affinity"           yaml:"rq_affinity"`
+	NrRequests   int    `json:"nr_requests"           yaml:"nr_requests"`
+	MaxSectorsKB int    `json:"max_sectors_kb"        yaml:"max_sectors_kb"`
+	QueueDepth   int    `json:"queue_depth,omitempty" yaml:"queue_depth,omitempty"`
 }
 
 // SystemStorageDriveSMART defines a struct to return basic SMART information about a specific device.
