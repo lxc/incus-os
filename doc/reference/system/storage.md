@@ -281,16 +281,35 @@ Existing encrypted drives can also be added to the system by providing IncusOS w
 Wipe and encrypt drive `scsi-0QEMU_QEMU_HARDDISK_incus_disk` by running:
 
 ```
-./incus admin os system storage encrypt-drive -d '{"id":"/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_incus_disk"}'
+incus admin os system storage encrypt-drive -d '{"id":"/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_incus_disk"}'
 ```
 
 Import and decrypt an existing drive by running:
 
 ```
-./incus admin os system storage import-encrypted-drive -d '{"id":"/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_incus_disk", "key": "BASE64-OF-KEYFILE"}'
+incus admin os system storage import-encrypted-drive -d '{"id":"/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_incus_disk", "key": "BASE64-OF-KEYFILE"}'
 ```
 
 Encrypted drives that are managed by IncusOS get two additional properties in `incus admin os system storage show`:
 
 * Encrypted (indicates whether the drive is encrypted)
 * Encrypted ID (provides the path to the decrypted block device)
+
+## Adding additional swap devices
+
+IncusOS supports adding additional, optional swap devices. Each device will be encrypted and a swap partition created
+that uses the entire capacity of the provided device.
+
+An unallocated device can be used for swap by running:
+
+```
+incus admin os system storage add-swap-device -d '{"id":"/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_incus_disk"}'
+```
+
+If no longer needed, the swap device can be removed from use by running:
+
+```
+incus admin os system storage remove-swap-device -d '{"id":"/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_incus_disk"}'
+```
+
+The device used for swap will be wiped before being added or removed.
