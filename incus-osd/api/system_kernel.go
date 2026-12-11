@@ -19,6 +19,7 @@ type SystemKernelConfigZFS struct {
 // SystemKernelConfigCPU holds CPU-specific kernel configuration.
 type SystemKernelConfigCPU struct {
 	DisableThermalProtection bool `json:"disable_thermal_protection,omitempty" yaml:"disable_thermal_protection,omitempty"`
+	InterruptBalancing       bool `json:"interrupt_balancing,omitempty"        yaml:"interrupt_balancing,omitempty"`
 }
 
 // SystemKernelConfigConsole holds console-specific kernel configuration.
