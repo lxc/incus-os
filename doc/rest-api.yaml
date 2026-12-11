@@ -12,6 +12,79 @@ definitions:
         title: ApplicationAction defines a generic struct that can be used when triggering an application-specific action.
         type: object
         x-go-package: github.com/lxc/incus-os/incus-osd/api
+    DebugInterrupt:
+        properties:
+            affinity:
+                type: string
+                x-go-name: Affinity
+            chip:
+                type: string
+                x-go-name: Chip
+            count:
+                format: uint64
+                type: integer
+                x-go-name: Count
+            cpus:
+                additionalProperties:
+                    format: uint64
+                    type: integer
+                type: object
+                x-go-name: CPUs
+            devices:
+                items:
+                    type: string
+                type: array
+                x-go-name: Devices
+            effective_affinity:
+                type: string
+                x-go-name: EffectiveAffinity
+            id:
+                format: int64
+                type: integer
+                x-go-name: ID
+            numa_node:
+                format: int64
+                type: integer
+                x-go-name: NUMANode
+        title: DebugInterrupt represents a device interrupt and where it gets handled.
+        type: object
+        x-go-package: github.com/lxc/incus-os/incus-osd/api
+    DebugInterrupts:
+        description: Counts cover the requested duration, or the time since boot when it is zero.
+        properties:
+            balancing:
+                type: boolean
+                x-go-name: Balancing
+            cpus:
+                items:
+                    $ref: '#/definitions/DebugInterruptsCPU'
+                type: array
+                x-go-name: CPUs
+            duration:
+                format: int64
+                type: integer
+                x-go-name: Duration
+            interrupts:
+                items:
+                    $ref: '#/definitions/DebugInterrupt'
+                type: array
+                x-go-name: Interrupts
+        title: DebugInterrupts represents the distribution of device interrupts across CPUs.
+        type: object
+        x-go-package: github.com/lxc/incus-os/incus-osd/api
+    DebugInterruptsCPU:
+        properties:
+            count:
+                format: uint64
+                type: integer
+                x-go-name: Count
+            id:
+                format: int64
+                type: integer
+                x-go-name: ID
+        title: DebugInterruptsCPU represents the device interrupts handled by a CPU.
+        type: object
+        x-go-package: github.com/lxc/incus-os/incus-osd/api
     DebugKernel:
         properties:
             architecture:
@@ -397,6 +470,9 @@ definitions:
             disable_thermal_protection:
                 type: boolean
                 x-go-name: DisableThermalProtection
+            interrupt_balancing:
+                type: boolean
+                x-go-name: InterruptBalancing
         title: SystemKernelConfigCPU holds CPU-specific kernel configuration.
         type: object
         x-go-package: github.com/lxc/incus-os/incus-osd/api
@@ -2690,6 +2766,45 @@ paths:
                 "500":
                     $ref: '#/responses/InternalServerError'
             summary: Run a signed debug script
+            tags:
+                - debug
+    /1.0/debug/interrupts:
+        get:
+            description: Return the device interrupts with their affinity and the number of times each CPU handled them, either since boot or over a sampling duration.
+            operationId: debug_get_interrupts
+            parameters:
+                - description: Sampling duration in seconds (up to 300), counts are since boot when unset or zero
+                  in: query
+                  name: duration
+                  type: integer
+            produces:
+                - application/json
+            responses:
+                "200":
+                    description: Interrupt distribution
+                    schema:
+                        description: Sync response
+                        properties:
+                            metadata:
+                                $ref: '#/definitions/DebugInterrupts'
+                            status:
+                                description: Status description
+                                example: Success
+                                type: string
+                            status_code:
+                                description: Status code
+                                example: 200
+                                type: integer
+                            type:
+                                description: Response type
+                                example: sync
+                                type: string
+                        type: object
+                "400":
+                    $ref: '#/responses/BadRequest'
+                "500":
+                    $ref: '#/responses/InternalServerError'
+            summary: Get the interrupt distribution
             tags:
                 - debug
     /1.0/debug/kernel:
