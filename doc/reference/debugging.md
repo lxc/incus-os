@@ -60,6 +60,18 @@ The kernel version, architecture, processor details and the list of loaded kerne
 incus admin os debug kernel
 ```
 
+## Interrupts
+
+The device interrupts, along with their affinity and the CPUs handling them, can be retrieved by running
+
+```
+incus admin os debug interrupts
+```
+
+The counts are since the system started unless a sampling duration in seconds is set with `--duration`. The totals per CPU can be shown instead by passing `--per-cpu`.
+
+A few CPUs handling most of the interrupts of a busy device, with an affinity that would allow more, suggests that enabling `interrupt_balancing` in the [kernel configuration](system/kernel.md) may help.
+
 ## System metrics
 
 A report of the system metrics can be retrieved by running

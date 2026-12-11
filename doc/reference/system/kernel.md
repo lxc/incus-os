@@ -16,6 +16,7 @@ The following configuration options can be set:
 
 * `cpu`: Change CPU-specific settings.
    * `disable_thermal_protection`: Optional; when true, the kernel stops acting on thermal zone trip points and thermal management is left to the firmware. Useful on boards such as the Raspberry Pi 4 where the firmware already throttles the processor but the critical trip point it exposes to the kernel triggers a shutdown.
+   * `interrupt_balancing`: Optional; when true, the `irqbalance` daemon is started to spread device interrupts across CPUs based on load. The kernel already spreads the interrupts of most storage and network devices on its own, so this is only useful when [the interrupt distribution](../debugging.md#interrupts) shows a few CPUs handling most of them. IncusOS will immediately apply this change without requiring a reboot.
 
 * `memory`: Change `sysctl` values or other settings that impact the system's memory configuration
    * `persistent_hugepages`: Optional; number of persistent hugepages to allocate.
