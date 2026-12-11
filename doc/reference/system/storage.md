@@ -18,6 +18,7 @@ Configuration fields are defined in the [`SystemStorageConfig` struct](https://g
 
 The following system-wide configuration options can be set:
 
+* `device_rules`: An array of zero or more [device rules](#tuning-drive-request-queues) overriding the request queue settings of matching drives.
 * `pools`: An array of zero or more user-defined storage pool definitions.
 * `scrub_schedule`: A cron expression with five fields defining when to perform an automatic scrub of all the storage pools. Defaults to `0 4 * * 0`.
 * `trim_schedule`: A cron expression with five fields defining when to perform an automatic trim of all the storage pools. Defaults to `0 4 * * 6`.
@@ -269,6 +270,51 @@ incus admin os system storage delete-volume -d '{"pool":"local","name":"my-volum
 ```{note}
 IncusOS automatically creates a new `incus` volume when setting up the `local` storage pool.
 ```
+
+## Tuning drive request queues
+
+Each drive listed in the storage state reports its `transport` (such as `nvme`, `nvme-tcp`, `fc`, `iscsi`, `sas` or `sata`) along with its request queue settings under `queue`:
+
+* `scheduler`: The I/O scheduler in use.
+* `write_cache`: Either `write back` when the kernel sends cache flushes to the drive, or `write through` when it doesn't.
+* `fua`: Whether the drive supports writes with forced unit access.
+* `rotational`: Whether the drive reports itself as a spinning disk.
+* `rq_affinity`, `nr_requests`, `max_sectors_kb` and `queue_depth`: The matching kernel queue settings.
+
+IncusOS picks these settings on its own. Solid state drives and drives reached over Fibre Channel or iSCSI don't use an I/O scheduler, and cache flushes aren't sent to drives which report having no volatile write cache.
+
+Those can be overridden through `device_rules`. Each rule has a `match` section and the settings to apply to the drives it matches. Rules are applied in order, both to the current drives and to those showing up later, with unset settings left alone.
+
+A drive has to match all the fields set in `match`:
+
+* `transport`: The transport of the drive, as shown in the storage state.
+* `vendor` and `model`: Shell patterns matched against the vendor and model of the drive.
+* `wwn_prefix`: The start of the WWN of the drive.
+
+The following settings can be overridden:
+
+* `scheduler`: One of `none`, `mq-deadline`, `kyber` or `bfq`.
+* `write_cache`: Either `write back` or `write through`. A rule matching the paths of a multipath device also applies this to the multipath device itself.
+* `nr_requests`, `max_sectors_kb` and `queue_depth`: The matching kernel queue settings.
+
+```{warning}
+Only set `write_cache` to `write through` for storage which is guaranteed to keep acknowledged writes on power loss, such as an array with a battery or flash protected cache. On anything else, this leads to data loss.
+```
+
+For example, stop sending cache flushes to all the Fibre Channel volumes of a given array model and raise their queue depth:
+
+```yaml
+config:
+  device_rules:
+    - match:
+        transport: fc
+        vendor: DellEMC
+        model: PowerStore
+      write_cache: write through
+      queue_depth: 64
+```
+
+Removing a rule doesn't reset the settings it applied, those remain until the drive is detached or the system is restarted.
 
 ## Raw drive encryption
 
