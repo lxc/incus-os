@@ -312,6 +312,81 @@ definitions:
         title: DebugNetworkTrace defines the arguments for a network trace request.
         type: object
         x-go-package: github.com/lxc/incus-os/incus-osd/api
+    DebugPower:
+        description: Idle state use covers the requested duration, or the time since boot when it is zero.
+        properties:
+            cpus:
+                format: int64
+                type: integer
+                x-go-name: CPUs
+            duration:
+                format: int64
+                type: integer
+                x-go-name: Duration
+            frequency:
+                $ref: '#/definitions/DebugPowerFrequency'
+            idle_driver:
+                type: string
+                x-go-name: IdleDriver
+            idle_governor:
+                type: string
+                x-go-name: IdleGovernor
+            idle_states:
+                items:
+                    $ref: '#/definitions/DebugPowerIdleState'
+                type: array
+                x-go-name: IdleStates
+        title: DebugPower represents CPU power management debug information for the system.
+        type: object
+        x-go-package: github.com/lxc/incus-os/incus-osd/api
+    DebugPowerFrequency:
+        properties:
+            average:
+                format: int64
+                type: integer
+                x-go-name: Average
+            maximum:
+                format: int64
+                type: integer
+                x-go-name: Maximum
+            minimum:
+                format: int64
+                type: integer
+                x-go-name: Minimum
+        title: DebugPowerFrequency represents the current CPU frequencies in kHz.
+        type: object
+        x-go-package: github.com/lxc/incus-os/incus-osd/api
+    DebugPowerIdleState:
+        description: The time is in microseconds and the share is the percentage of the total CPU time spent in the state.
+        properties:
+            description:
+                type: string
+                x-go-name: Description
+            disabled:
+                type: boolean
+                x-go-name: Disabled
+            entries:
+                format: uint64
+                type: integer
+                x-go-name: Entries
+            exit_latency:
+                format: int64
+                type: integer
+                x-go-name: ExitLatency
+            name:
+                type: string
+                x-go-name: Name
+            share:
+                format: double
+                type: number
+                x-go-name: Share
+            time:
+                format: uint64
+                type: integer
+                x-go-name: Time
+        title: DebugPowerIdleState represents the use of a CPU idle state across all CPUs.
+        type: object
+        x-go-package: github.com/lxc/incus-os/incus-osd/api
     DebugReport:
         properties:
             media_type:
@@ -343,6 +418,78 @@ definitions:
             value:
                 x-go-name: Value
         title: DebugReportMetric represents a single metric from a systemd-report report.
+        type: object
+        x-go-package: github.com/lxc/incus-os/incus-osd/api
+    DebugStorageLatency:
+        properties:
+            device:
+                type: string
+                x-go-name: Device
+            duration:
+                format: int64
+                type: integer
+                x-go-name: Duration
+            operations:
+                items:
+                    $ref: '#/definitions/DebugStorageLatencyOperation'
+                type: array
+                x-go-name: Operations
+        title: DebugStorageLatency represents the latency of the requests sent to a block device over a sampling duration.
+        type: object
+        x-go-package: github.com/lxc/incus-os/incus-osd/api
+    DebugStorageLatencyBucket:
+        description: The bound is in microseconds, with zero standing for no upper bound.
+        properties:
+            count:
+                format: int64
+                type: integer
+                x-go-name: Count
+            up_to:
+                format: int64
+                type: integer
+                x-go-name: UpTo
+        title: DebugStorageLatencyBucket represents the number of requests which completed within a latency bound.
+        type: object
+        x-go-package: github.com/lxc/incus-os/incus-osd/api
+    DebugStorageLatencyOperation:
+        properties:
+            average:
+                format: int64
+                type: integer
+                x-go-name: Average
+            count:
+                format: int64
+                type: integer
+                x-go-name: Count
+            histogram:
+                items:
+                    $ref: '#/definitions/DebugStorageLatencyBucket'
+                type: array
+                x-go-name: Histogram
+            maximum:
+                format: int64
+                type: integer
+                x-go-name: Maximum
+            minimum:
+                format: int64
+                type: integer
+                x-go-name: Minimum
+            operation:
+                type: string
+                x-go-name: Operation
+            p50:
+                format: int64
+                type: integer
+                x-go-name: P50
+            p95:
+                format: int64
+                type: integer
+                x-go-name: P95
+            p99:
+                format: int64
+                type: integer
+                x-go-name: P99
+        title: DebugStorageLatencyOperation represents the device latency of a type of request, in microseconds.
         type: object
         x-go-package: github.com/lxc/incus-os/incus-osd/api
     DebugStorageTrace:
@@ -3276,6 +3423,45 @@ paths:
             summary: Get socket list
             tags:
                 - debug
+    /1.0/debug/power:
+        get:
+            description: Return the CPU idle states with the time spent in each, either since boot or over a sampling duration, and the current CPU frequencies.
+            operationId: debug_get_power
+            parameters:
+                - description: Sampling duration in seconds (up to 300), idle state use is since boot when unset or zero
+                  in: query
+                  name: duration
+                  type: integer
+            produces:
+                - application/json
+            responses:
+                "200":
+                    description: CPU power management debug information
+                    schema:
+                        description: Sync response
+                        properties:
+                            metadata:
+                                $ref: '#/definitions/DebugPower'
+                            status:
+                                description: Status description
+                                example: Success
+                                type: string
+                            status_code:
+                                description: Status code
+                                example: 200
+                                type: integer
+                            type:
+                                description: Response type
+                                example: sync
+                                type: string
+                        type: object
+                "400":
+                    $ref: '#/responses/BadRequest'
+                "500":
+                    $ref: '#/responses/InternalServerError'
+            summary: Get CPU power management debug information
+            tags:
+                - debug
     /1.0/debug/processes:
         get:
             description: Return a list of all system processes
@@ -3488,6 +3674,7 @@ paths:
                             metadata:
                                 description: List of storage debug endpoints
                                 example:
+                                    - /1.0/debug/storage/latency
                                     - /1.0/debug/storage/:trace
                                 items:
                                     type: string
@@ -3537,6 +3724,55 @@ paths:
                 "500":
                     $ref: '#/responses/InternalServerError'
             summary: Get a block device trace
+            tags:
+                - debug
+    /1.0/debug/storage/latency:
+        get:
+            description: |-
+                Trace the requests sent to a block device for a sampling duration and return their latency by type of request, as statistics and as a histogram.
+
+                Only one trace can run at a time.
+            operationId: debug_storage_get_latency
+            parameters:
+                - description: Block device to measure, either a device name or a path under /dev
+                  in: query
+                  name: device
+                  required: true
+                  type: string
+                - description: Sampling duration in seconds (1 to 300), defaults to 10
+                  in: query
+                  name: duration
+                  type: integer
+            produces:
+                - application/json
+            responses:
+                "200":
+                    description: Block device latency
+                    schema:
+                        description: Sync response
+                        properties:
+                            metadata:
+                                $ref: '#/definitions/DebugStorageLatency'
+                            status:
+                                description: Status description
+                                example: Success
+                                type: string
+                            status_code:
+                                description: Status code
+                                example: 200
+                                type: integer
+                            type:
+                                description: Response type
+                                example: sync
+                                type: string
+                        type: object
+                "400":
+                    $ref: '#/responses/BadRequest'
+                "409":
+                    $ref: '#/responses/Conflict'
+                "500":
+                    $ref: '#/responses/InternalServerError'
+            summary: Get block device latency
             tags:
                 - debug
     /1.0/licenses:
