@@ -40,6 +40,18 @@ RxMiniBufferSize={{.Ethernet.RxMiniBufferSize}}
   {{- if .Ethernet.TxBufferSize}}
 TxBufferSize={{.Ethernet.TxBufferSize}}
   {{- end}}
+  {{- if eq .Ethernet.RxCoalesce "adaptive"}}
+UseAdaptiveRxCoalesce=true
+  {{- else if .Ethernet.RxCoalesce}}
+UseAdaptiveRxCoalesce=false
+RxCoalesceSec={{.Ethernet.RxCoalesce}}us
+  {{- end}}
+  {{- if eq .Ethernet.TxCoalesce "adaptive"}}
+UseAdaptiveTxCoalesce=true
+  {{- else if .Ethernet.TxCoalesce}}
+UseAdaptiveTxCoalesce=false
+TxCoalesceSec={{.Ethernet.TxCoalesce}}us
+  {{- end}}
   {{- if .Ethernet.WakeOnLAN}}
     {{- if gt (len .Ethernet.WakeOnLANModes) 0 }}
       {{- range .Ethernet.WakeOnLANModes}}

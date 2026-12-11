@@ -727,6 +727,21 @@ func validateEthernet(eth *api.SystemNetworkEthernet) error {
 		}
 	}
 
+	// Validate interrupt coalescing delays (a number of microseconds or "adaptive").
+	for name, value := range map[string]string{
+		"rx_coalesce": eth.RxCoalesce,
+		"tx_coalesce": eth.TxCoalesce,
+	} {
+		if value == "" || value == "adaptive" {
+			continue
+		}
+
+		delay, err := strconv.Atoi(value)
+		if err != nil || delay < 0 {
+			return fmt.Errorf("bad %s %q: must be a number of microseconds or \"adaptive\"", name, value)
+		}
+	}
+
 	if eth.Speed < 0 {
 		return fmt.Errorf("bad speed %d: must be a positive number of Mbps", eth.Speed)
 	}
