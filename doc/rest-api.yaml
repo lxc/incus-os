@@ -1372,6 +1372,9 @@ definitions:
             frequency_boosting:
                 type: string
                 x-go-name: FrequencyBoosting
+            max_idle_state:
+                type: string
+                x-go-name: MaxIdleState
             scaling_governor:
                 type: string
                 x-go-name: ScalingGovernor
@@ -1398,6 +1401,11 @@ definitions:
         x-go-package: github.com/lxc/incus-os/incus-osd/api
     SystemPowerStateCPU:
         properties:
+            available_idle_states:
+                items:
+                    type: string
+                type: array
+                x-go-name: AvailableIdleStates
             energy_performance_available_preferences:
                 items:
                     type: string
@@ -1409,6 +1417,9 @@ definitions:
             frequency_boosting:
                 type: string
                 x-go-name: FrequencyBoosting
+            max_idle_state:
+                type: string
+                x-go-name: MaxIdleState
             scaling_available_governors:
                 items:
                     type: string
