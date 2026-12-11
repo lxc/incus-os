@@ -1838,6 +1838,12 @@ definitions:
         x-go-package: github.com/lxc/incus-os/incus-osd/api
     SystemStorageConfig:
         properties:
+            device_rules:
+                description: Overrides for the request queue settings of matching drives, applied in order.
+                items:
+                    $ref: '#/definitions/SystemStorageDeviceRule'
+                type: array
+                x-go-name: DeviceRules
             pools:
                 items:
                     $ref: '#/definitions/SystemStoragePool'
@@ -1850,6 +1856,52 @@ definitions:
                 type: string
                 x-go-name: TrimSchedule
         title: SystemStorageConfig represents additional configuration for the system's local storage.
+        type: object
+        x-go-package: github.com/lxc/incus-os/incus-osd/api
+    SystemStorageDeviceRule:
+        properties:
+            match:
+                $ref: '#/definitions/SystemStorageDeviceRuleMatch'
+            max_sectors_kb:
+                format: int64
+                type: integer
+                x-go-name: MaxSectorsKB
+            nr_requests:
+                format: int64
+                type: integer
+                x-go-name: NrRequests
+            queue_depth:
+                format: int64
+                type: integer
+                x-go-name: QueueDepth
+            scheduler:
+                type: string
+                x-go-name: Scheduler
+            write_cache:
+                type: string
+                x-go-name: WriteCache
+        title: SystemStorageDeviceRule overrides the request queue settings of the drives it matches, unset fields are left alone.
+        type: object
+        x-go-package: github.com/lxc/incus-os/incus-osd/api
+    SystemStorageDeviceRuleMatch:
+        properties:
+            model:
+                description: Shell pattern matched against the model of the drive.
+                type: string
+                x-go-name: Model
+            transport:
+                description: Transport of the drive, as reported in the drive state.
+                type: string
+                x-go-name: Transport
+            vendor:
+                description: Shell pattern matched against the vendor of the drive.
+                type: string
+                x-go-name: Vendor
+            wwn_prefix:
+                description: Prefix of the WWN of the drive.
+                type: string
+                x-go-name: WWNPrefix
+        title: SystemStorageDeviceRuleMatch selects the drives a device rule applies to, all the set fields must match.
         type: object
         x-go-package: github.com/lxc/incus-os/incus-osd/api
     SystemStorageDrive:
@@ -1885,6 +1937,8 @@ definitions:
             multipath:
                 type: boolean
                 x-go-name: Multipath
+            queue:
+                $ref: '#/definitions/SystemStorageDriveQueue'
             remote:
                 type: boolean
                 x-go-name: Remote
@@ -1896,6 +1950,9 @@ definitions:
                 x-go-name: SerialNumber
             smart:
                 $ref: '#/definitions/SystemStorageDriveSMART'
+            transport:
+                type: string
+                x-go-name: Transport
             wwn:
                 type: string
                 x-go-name: WWN
@@ -1903,6 +1960,39 @@ definitions:
                 type: string
                 x-go-name: WWNID
         title: SystemStorageDrive defines a struct that holds information about a specific drive.
+        type: object
+        x-go-package: github.com/lxc/incus-os/incus-osd/api
+    SystemStorageDriveQueue:
+        properties:
+            fua:
+                type: boolean
+                x-go-name: FUA
+            max_sectors_kb:
+                format: int64
+                type: integer
+                x-go-name: MaxSectorsKB
+            nr_requests:
+                format: int64
+                type: integer
+                x-go-name: NrRequests
+            queue_depth:
+                format: int64
+                type: integer
+                x-go-name: QueueDepth
+            rotational:
+                type: boolean
+                x-go-name: Rotational
+            rq_affinity:
+                format: int64
+                type: integer
+                x-go-name: RqAffinity
+            scheduler:
+                type: string
+                x-go-name: Scheduler
+            write_cache:
+                type: string
+                x-go-name: WriteCache
+        title: SystemStorageDriveQueue defines a struct that holds the request queue settings of a specific drive.
         type: object
         x-go-package: github.com/lxc/incus-os/incus-osd/api
     SystemStorageDriveSMART:
