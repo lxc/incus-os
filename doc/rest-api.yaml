@@ -1460,6 +1460,9 @@ definitions:
             frequency_boosting:
                 type: string
                 x-go-name: FrequencyBoosting
+            halt_polling:
+                type: string
+                x-go-name: HaltPolling
             max_idle_state:
                 type: string
                 x-go-name: MaxIdleState
@@ -1505,6 +1508,9 @@ definitions:
             frequency_boosting:
                 type: string
                 x-go-name: FrequencyBoosting
+            halt_polling:
+                type: string
+                x-go-name: HaltPolling
             max_idle_state:
                 type: string
                 x-go-name: MaxIdleState
