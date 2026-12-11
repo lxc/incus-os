@@ -1065,6 +1065,9 @@ definitions:
             rx_buffer_size:
                 type: string
                 x-go-name: RxBufferSize
+            rx_coalesce:
+                type: string
+                x-go-name: RxCoalesce
             rx_jumbo_buffer_size:
                 type: string
                 x-go-name: RxJumboBufferSize
@@ -1078,6 +1081,9 @@ definitions:
             tx_buffer_size:
                 type: string
                 x-go-name: TxBufferSize
+            tx_coalesce:
+                type: string
+                x-go-name: TxCoalesce
             wakeonlan:
                 type: boolean
                 x-go-name: WakeOnLAN
