@@ -32,7 +32,7 @@ var traceMutex sync.Mutex
 // This relies on the kernel's own block tracer as the debugfs interface used by blktrace
 // isn't accessible once the kernel is locked down.
 func TraceBlockDevice(ctx context.Context, device string, actions []string, w io.Writer) error {
-	traceDir, err := traceDirectory(device)
+	traceDirs, err := traceDirectories(device)
 	if err != nil {
 		return err
 	}
@@ -57,16 +57,22 @@ func TraceBlockDevice(ctx context.Context, device string, actions []string, w io
 	defer traceMutex.Unlock()
 
 	// Enable tracing on the device and restrict it to the requested actions.
-	err = os.WriteFile(filepath.Join(traceDir, "enable"), []byte("1"), 0o644)
-	if err != nil {
-		return err
-	}
+	defer func() {
+		for _, traceDir := range traceDirs {
+			_ = os.WriteFile(filepath.Join(traceDir, "enable"), []byte("0"), 0o644)
+		}
+	}()
 
-	defer func() { _ = os.WriteFile(filepath.Join(traceDir, "enable"), []byte("0"), 0o644) }()
+	for _, traceDir := range traceDirs {
+		err = os.WriteFile(filepath.Join(traceDir, "enable"), []byte("1"), 0o644)
+		if err != nil {
+			return err
+		}
 
-	err = os.WriteFile(filepath.Join(traceDir, "act_mask"), []byte(mask), 0o644)
-	if err != nil {
-		return err
+		err = os.WriteFile(filepath.Join(traceDir, "act_mask"), []byte(mask), 0o644)
+		if err != nil {
+			return err
+		}
 	}
 
 	// Switch to the block tracer, this also clears the trace buffer.
@@ -94,10 +100,10 @@ func TraceBlockDevice(ctx context.Context, device string, actions []string, w io
 	return nil
 }
 
-// traceDirectory returns the sysfs directory controlling the tracing of a block device.
-func traceDirectory(device string) (string, error) {
+// traceDirectories returns the sysfs directories controlling the tracing of a block device.
+func traceDirectories(device string) ([]string, error) {
 	if device == "" {
-		return "", fmt.Errorf("%w: missing device", ErrTraceInvalid)
+		return nil, fmt.Errorf("%w: missing device", ErrTraceInvalid)
 	}
 
 	if !strings.HasPrefix(device, "/") {
@@ -107,29 +113,36 @@ func traceDirectory(device string) (string, error) {
 	// Resolve aliases such as those under /dev/disk or /dev/mapper.
 	device, err := filepath.EvalSymlinks(device)
 	if err != nil {
-		return "", fmt.Errorf("%w: %w", ErrTraceInvalid, err)
+		return nil, fmt.Errorf("%w: %w", ErrTraceInvalid, err)
 	}
 
 	info, err := os.Stat(device)
 	if err != nil {
-		return "", fmt.Errorf("%w: %w", ErrTraceInvalid, err)
+		return nil, fmt.Errorf("%w: %w", ErrTraceInvalid, err)
 	}
 
 	if info.Mode()&os.ModeDevice == 0 || info.Mode()&os.ModeCharDevice != 0 {
-		return "", fmt.Errorf("%w: %q isn't a block device", ErrTraceInvalid, device)
+		return nil, fmt.Errorf("%w: %q isn't a block device", ErrTraceInvalid, device)
 	}
 
-	traceDir := filepath.Join("/sys/class/block", filepath.Base(device), "trace")
+	// Requests of a multipath NVMe namespace are only visible on its paths.
+	traceDirs := []string{}
 
-	_, err = os.Stat(traceDir)
-	if err != nil {
-		return "", fmt.Errorf("%w: %q can't be traced", ErrTraceInvalid, device)
+	for _, name := range append([]string{filepath.Base(device)}, nvmePaths(filepath.Base(device))...) {
+		traceDir := filepath.Join(blockPath, name, "trace")
+
+		_, err = os.Stat(traceDir)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %q can't be traced", ErrTraceInvalid, device)
+		}
+
+		traceDirs = append(traceDirs, traceDir)
 	}
 
 	_, err = os.Stat(filepath.Join(tracingPath, "current_tracer"))
 	if err != nil {
-		return "", errors.New("kernel tracing isn't available")
+		return nil, errors.New("kernel tracing isn't available")
 	}
 
-	return traceDir, nil
+	return traceDirs, nil
 }
