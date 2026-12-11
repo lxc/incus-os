@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -64,8 +65,23 @@ func (n *NVME) Update(ctx context.Context, req any) error {
 		return fmt.Errorf("request type \"%T\" isn't expected ServiceNVME", req)
 	}
 
+	if newState.Config.IOPolicy != "" && !slices.Contains(nvmeIOPolicies, newState.Config.IOPolicy) {
+		return fmt.Errorf("unsupported I/O policy %q, must be one of %v", newState.Config.IOPolicy, nvmeIOPolicies)
+	}
+
 	// Save the state on return.
 	defer n.state.Save()
+
+	// The I/O policy can be changed without reconnecting to the targets.
+	oldConfig := n.state.Services.NVME.Config
+	policyChanged := oldConfig.IOPolicy != newState.Config.IOPolicy
+	oldConfig.IOPolicy = newState.Config.IOPolicy
+
+	if oldConfig.Enabled && policyChanged && reflect.DeepEqual(oldConfig, newState.Config) {
+		n.state.Services.NVME.Config = newState.Config
+
+		return n.applyIOPolicy(ctx)
+	}
 
 	// Disable the service.
 	err := n.Stop(ctx)
@@ -112,6 +128,12 @@ func (n *NVME) Start(ctx context.Context) error {
 		return nil
 	}
 
+	// Set the I/O policy of the subsystems about to show up.
+	err := n.applyIOPolicy(ctx)
+	if err != nil {
+		return err
+	}
+
 	// Ensure we have the right modules.
 	modules := []string{"nvme", "nvme-fabrics"}
 
@@ -137,7 +159,7 @@ func (n *NVME) Start(ctx context.Context) error {
 	}
 
 	// Create the NVME config directory if missing.
-	err := os.Mkdir("/etc/nvme", 0o700)
+	err = os.Mkdir("/etc/nvme", 0o700)
 	if err != nil && !errors.Is(err, os.ErrExist) {
 		return err
 	}
@@ -383,6 +405,58 @@ func (*NVME) fcHostAddresses() ([]string, error) {
 	return addresses, nil
 }
 
+// nvmeIOPolicies lists the multipath I/O policies which can be set on NVME subsystems.
+var nvmeIOPolicies = []string{"numa", "round-robin", "queue-depth"}
+
+// nvmeIOPolicyRule is the udev rule file overriding the default I/O policy rule of the same name.
+const nvmeIOPolicyRule = "/run/udev/rules.d/60-incusos-nvme-iopolicy.rules"
+
+// applyIOPolicy sets the multipath I/O policy of the current and future NVME subsystems.
+func (n *NVME) applyIOPolicy(ctx context.Context) error {
+	// The system default applies when there is no override.
+	policy := n.state.Services.NVME.Config.IOPolicy
+
+	err := os.Remove(nvmeIOPolicyRule)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+
+	if policy == "" {
+		policy = "queue-depth"
+	} else {
+		err = os.MkdirAll(filepath.Dir(nvmeIOPolicyRule), 0o755)
+		if err != nil {
+			return err
+		}
+
+		rule := "ACTION==\"add|change\", SUBSYSTEM==\"nvme-subsystem\", ATTR{subsystype}==\"nvm\", ATTR{iopolicy}=\"" + policy + "\"\n"
+
+		err = os.WriteFile(nvmeIOPolicyRule, []byte(rule), 0o644)
+		if err != nil {
+			return err
+		}
+	}
+
+	_, err = subprocess.RunCommandContext(ctx, "udevadm", "control", "--reload")
+	if err != nil {
+		return err
+	}
+
+	paths, err := filepath.Glob("/sys/class/nvme-subsystem/*/iopolicy")
+	if err != nil {
+		return err
+	}
+
+	for _, path := range paths {
+		err = os.WriteFile(path, []byte(policy), 0o644)
+		if err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
 // subsystems returns the details of the local NVME subsystems and their controllers.
 func (*NVME) subsystems() []api.ServiceNVMESubsystem {
 	subsystems := []api.ServiceNVMESubsystem{}
@@ -410,6 +484,7 @@ func (*NVME) subsystems() []api.ServiceNVMESubsystem {
 		subsystem := api.ServiceNVMESubsystem{
 			Name:        entry.Name(),
 			NQN:         readValue(path, "subsysnqn"),
+			IOPolicy:    readValue(path, "iopolicy"),
 			Controllers: []api.ServiceNVMEController{},
 		}
 
