@@ -36,6 +36,17 @@ func ApplyKernelConfiguration(ctx context.Context, config api.SystemKernelConfig
 		return err
 	}
 
+	// Update the transparent hugepages mode.
+	transparentHugepages := ""
+	if config.Memory != nil {
+		transparentHugepages = config.Memory.TransparentHugepages
+	}
+
+	err = applyTransparentHugepages(transparentHugepages)
+	if err != nil {
+		return err
+	}
+
 	// Update ZFS module configuration.
 	err = updateZFSConfig(config.ZFS)
 	if err != nil {
@@ -520,8 +531,9 @@ func updateSysctlConfig(ctx context.Context, netConfig *api.SystemKernelConfigNe
 	}
 
 	// Perform simple validation checks.
-	if memConfig.PersistentHugepages < 0 {
-		return errors.New("persistent hugepages count cannot be negative")
+	err := validateMemoryConfig(memConfig)
+	if err != nil {
+		return err
 	}
 
 	if netConfig.BufferSize < 0 {
@@ -546,7 +558,7 @@ func updateSysctlConfig(ctx context.Context, netConfig *api.SystemKernelConfigNe
 	}
 
 	// Remove the existing configuration files, if they exist.
-	err := os.Remove("/etc/sysctl.d/99-local-sysctl.conf")
+	err = os.Remove("/etc/sysctl.d/99-local-sysctl.conf")
 	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
@@ -568,6 +580,33 @@ func updateSysctlConfig(ctx context.Context, netConfig *api.SystemKernelConfigNe
 	_, err = fmt.Fprintf(fd, "vm.nr_hugepages = %d\n", memConfig.PersistentHugepages)
 	if err != nil {
 		return err
+	}
+
+	// Compressed swap is cheap and has no use for read-ahead.
+	swappiness := 60
+	pageCluster := 3
+
+	if zramSwapEnabled(memConfig) {
+		swappiness = 100
+		pageCluster = 0
+	}
+
+	_, err = fmt.Fprintf(fd, "vm.swappiness = %d\nvm.page-cluster = %d\n", swappiness, pageCluster)
+	if err != nil {
+		return err
+	}
+
+	// The kernel default depends on the system topology, so only set it when asked to.
+	if memConfig.NUMABalancing != "" {
+		balancing := 0
+		if memConfig.NUMABalancing == "enabled" {
+			balancing = 1
+		}
+
+		_, err = fmt.Fprintf(fd, "kernel.numa_balancing = %d\n", balancing)
+		if err != nil {
+			return err
+		}
 	}
 
 	if netConfig.BufferSize != 0 {
