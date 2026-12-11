@@ -812,6 +812,74 @@ func (*Server) apiSystemStorageTrimPool(w http.ResponseWriter, r *http.Request) 
 //	  "500":
 //	    $ref: "#/responses/InternalServerError"
 func (s *Server) apiSystemStorageEncryptDrive(w http.ResponseWriter, r *http.Request) { //nolint:dupl
+	commonDeviceEncrypt(w, r, s, "encrypt-drive")
+}
+
+// swagger:operation POST /1.0/system/storage/:add-swap-device system system_post_storage_add_swap_device
+//
+//	Add an encrypted swap device
+//
+//	Wipes and encrypts a raw drive using a random LUKS key, then formats it for use as a swap partition.
+//	Existing data on the drive will be opportunistically wiped via `blkdiscard` unless "secure_wipe" is true,
+//	which will guarantee all data is erased. On large spinning drives that don't support `blkdiscard`, securely
+//	wiping the drive may take a very long time.
+//
+//	---
+//	consumes:
+//	  - application/json
+//	produces:
+//	  - application/json
+//	parameters:
+//	  - in: body
+//	    name: configuration
+//	    description: The drive to be used as an encrypted swap device
+//	    required: true
+//	    schema:
+//	      $ref: "#/definitions/SystemStorageEncrypt"
+//	responses:
+//	  "200":
+//	    $ref: "#/responses/EmptySyncResponse"
+//	  "400":
+//	    $ref: "#/responses/BadRequest"
+//	  "500":
+//	    $ref: "#/responses/InternalServerError"
+func (s *Server) apiSystemStorageAddSwapDevice(w http.ResponseWriter, r *http.Request) { //nolint:dupl
+	commonDeviceEncrypt(w, r, s, "add-swap")
+}
+
+// swagger:operation POST /1.0/system/storage/:remove-swap-device system system_post_storage_remove_swap_device
+//
+//	Remove an encrypted swap device
+//
+//	Deactivates and removes an existing encrypted swap device. Existing data on the drive will be
+//	opportunistically wiped via `blkdiscard` unless "secure_wipe" is true, which will guarantee all data
+//	is erased. On large spinning drives that don't support `blkdiscard`, securely wiping the drive may
+//	take a very long time.
+//
+//	---
+//	consumes:
+//	  - application/json
+//	produces:
+//	  - application/json
+//	parameters:
+//	  - in: body
+//	    name: configuration
+//	    description: The encrypted swap device to deactivate and remove
+//	    required: true
+//	    schema:
+//	      $ref: "#/definitions/SystemStorageEncrypt"
+//	responses:
+//	  "200":
+//	    $ref: "#/responses/EmptySyncResponse"
+//	  "400":
+//	    $ref: "#/responses/BadRequest"
+//	  "500":
+//	    $ref: "#/responses/InternalServerError"
+func (s *Server) apiSystemStorageRemoveSwapDevice(w http.ResponseWriter, r *http.Request) { //nolint:dupl
+	commonDeviceEncrypt(w, r, s, "remove-swap")
+}
+
+func commonDeviceEncrypt(w http.ResponseWriter, r *http.Request, s *Server, action string) {
 	w.Header().Set("Content-Type", "application/json")
 
 	if r.Method != http.MethodPost {
@@ -838,8 +906,22 @@ func (s *Server) apiSystemStorageEncryptDrive(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	// Encrypt the drive.
-	err = storage.EncryptDrive(r.Context(), encryptStruct.ID, encryptStruct.SecureWipe)
+	switch action {
+	case "encrypt-drive":
+		// Encrypt the drive.
+		err = storage.EncryptDrive(r.Context(), encryptStruct.ID, encryptStruct.SecureWipe)
+	case "add-swap":
+		// Add a new swap device.
+		err = storage.AddSwapDevice(r.Context(), encryptStruct.ID, encryptStruct.SecureWipe)
+	case "remove-swap":
+		// Remove a swap device.
+		err = storage.RemoveSwapDevice(r.Context(), encryptStruct.ID, encryptStruct.SecureWipe)
+	default:
+		_ = response.InternalError(errors.New("unsupported action " + action)).Render(w)
+
+		return
+	}
+
 	if err != nil {
 		_ = response.InternalError(err).Render(w)
 
