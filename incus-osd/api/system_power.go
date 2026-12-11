@@ -12,6 +12,7 @@ type SystemPowerConfigCPU struct {
 	EnergyPerformancePreference string `json:"energy_performance_preference,omitempty" yaml:"energy_performance_preference,omitempty"`
 	FrequencyBoosting           string `json:"frequency_boosting,omitempty"            yaml:"frequency_boosting,omitempty"`
 	MaxIdleState                string `json:"max_idle_state,omitempty"                yaml:"max_idle_state,omitempty"`
+	HaltPolling                 string `json:"halt_polling,omitempty"                  yaml:"halt_polling,omitempty"`
 }
 
 // SystemPowerConfigScreen holds power management related configuration for screen.
@@ -35,6 +36,7 @@ type SystemPowerStateCPU struct {
 	FrequencyBoosting                     string   `json:"frequency_boosting"                       yaml:"frequency_boosting"`
 	MaxIdleState                          string   `json:"max_idle_state"                           yaml:"max_idle_state"`
 	AvailableIdleStates                   []string `json:"available_idle_states"                    yaml:"available_idle_states"`
+	HaltPolling                           string   `json:"halt_polling,omitempty"                   yaml:"halt_polling,omitempty"`
 }
 
 // SystemPowerStateScreen represents state for the system's screen related power management configuration.
