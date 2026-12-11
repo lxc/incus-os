@@ -402,7 +402,7 @@ func (n *Multipath) config() string {
 	var config strings.Builder
 
 	// Queue I/O while all paths are down, the lock manager fences the host if storage never returns.
-	config.WriteString("overrides {\n\tno_path_retry queue\n}\n")
+	_, _ = config.WriteString("overrides {\n\tno_path_retry queue\n}\n")
 
 	transports := n.state.Services.Multipath.Config.AutomaticTransports
 	if len(transports) == 0 {
@@ -410,25 +410,25 @@ func (n *Multipath) config() string {
 	}
 
 	// Multipath every device on the selected transports, even with a single path, and nothing else.
-	config.WriteString("\ndefaults {\n\tfind_multipaths greedy\n}\n\nblacklist {\n\tprotocol \".*\"\n")
+	_, _ = config.WriteString("\ndefaults {\n\tfind_multipaths greedy\n}\n\nblacklist {\n\tprotocol \".*\"\n")
 
 	prefixes := n.state.Services.Multipath.Config.AutomaticWWNPrefixes
 	if len(prefixes) > 0 {
-		config.WriteString("\twwid \".*\"\n")
+		_, _ = config.WriteString("\twwid \".*\"\n")
 	}
 
-	config.WriteString("}\n\nblacklist_exceptions {\n")
+	_, _ = config.WriteString("}\n\nblacklist_exceptions {\n")
 
 	for _, transport := range transports {
-		config.WriteString("\tprotocol \"^" + multipathTransports[transport] + "$\"\n")
+		_, _ = config.WriteString("\tprotocol \"^" + multipathTransports[transport] + "$\"\n")
 	}
 
 	// A leading "3" marks an NAA identifier, which is what the WWN is.
 	for _, prefix := range prefixes {
-		config.WriteString("\twwid \"^3" + strings.TrimPrefix(prefix, "0x") + "\"\n")
+		_, _ = config.WriteString("\twwid \"^3" + strings.TrimPrefix(prefix, "0x") + "\"\n")
 	}
 
-	config.WriteString("}\n")
+	_, _ = config.WriteString("}\n")
 
 	return config.String()
 }
