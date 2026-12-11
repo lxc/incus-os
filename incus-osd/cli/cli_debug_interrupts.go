@@ -30,7 +30,7 @@ func (c *cmdAdminOSDebugInterrupts) command() *cobra.Command {
 	cmd.Short = "Show the interrupt distribution"
 
 	cmd.Long = cli.FormatSection("Description", "Show the device interrupts and the CPUs handling them")
-	cmd.Flags().IntVar(&c.flagDuration, "duration", 0, "Sampling duration in seconds, 0 for the counts since boot``")
+	cmd.Flags().IntVarP(&c.flagDuration, "duration", "t", 0, "Sampling duration in seconds, 0 for the counts since boot``")
 	cmd.Flags().StringVarP(&c.flagFormat, "format", "f", c.os.args.DefaultListFormat, "Format (csv|json|table|yaml|compact|markdown), use suffix \",noheader\" to disable headers and \",header\" to enable it if missing, e.g. csv,header``")
 	cmd.Flags().BoolVar(&c.flagPerCPU, "per-cpu", false, "Show the totals per CPU rather than per interrupt")
 

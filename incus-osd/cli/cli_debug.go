@@ -41,6 +41,10 @@ func (c *cmdAdminOSDebug) command() *cobra.Command {
 	networkCmd := cmdAdminOSDebugNetwork{os: c.os}
 	cmd.AddCommand(networkCmd.command())
 
+	// Power.
+	powerCmd := cmdAdminOSDebugPower{os: c.os}
+	cmd.AddCommand(powerCmd.command())
+
 	// Processes.
 	processesCmd := cmdAdminOSDebugProcesses{os: c.os}
 	cmd.AddCommand(processesCmd.command())
