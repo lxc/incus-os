@@ -38,13 +38,19 @@ var projectName = "internal"
 
 var deviceClassRegexp = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 
+var ociTagMajorRegexp = regexp.MustCompile(`:v(\d+)`)
+
 type shTemplate struct {
-	DEVICE_CLASS string //nolint:revive
-	DEVICE_PATH  string //nolint:revive
-	FSID         string //nolint:revive
-	INST_IPV6    string //nolint:revive
-	NET_IPV6     string //nolint:revive
-	INST_NAME    string //nolint:revive
+	DEVICE_CLASS     string //nolint:revive
+	DEVICE_PATH      string //nolint:revive
+	FSID             string //nolint:revive
+	INST_IPV6        string //nolint:revive
+	NET_IPV6         string //nolint:revive
+	INST_NAME        string //nolint:revive
+	OSD_TRIM         string //nolint:revive
+	PRIMARY_AFFINITY string //nolint:revive
+	REFRESH_FAILED   string //nolint:revive
+	TARGET_MAJOR     string //nolint:revive
 }
 
 type clusterConfigFiles struct {
@@ -54,9 +60,10 @@ type clusterConfigFiles struct {
 }
 
 type osdCreationInfo struct {
-	Host        string `json:"host"`
-	DeviceID    string `json:"device_id"`
-	DeviceClass string `json:"device_class"`
+	Host            string `json:"host"`
+	DeviceID        string `json:"device_id"`
+	DeviceClass     string `json:"device_class"`
+	PrimaryAffinity string `json:"primary_affinity"`
 }
 
 // InitializeCephCluster creates an initial Ceph cluster consisting of three control plane
@@ -308,13 +315,25 @@ func InitializeCephCluster(ctx context.Context, config map[string]string) error 
 //
 // Configuration fields:
 //
-//	device_id    -- The ID of the raw device that should be used by the OSD. Will be LUKS
-//	                encrypted if not already encrypted prior to use.
-//	device_class -- Optional; the Ceph device class to use rather than the detected one.
+//	device_id        -- The ID of the raw device that should be used by the OSD. Will be LUKS
+//	                    encrypted if not already encrypted prior to use.
+//	device_class     -- Optional; the Ceph device class to use rather than the detected one.
+//	primary_affinity -- Optional; the Ceph primary affinity of the OSD, between 0 and 1.
 func AddOSD(ctx context.Context, config map[string]string) error {
 	// Validate the class before touching the drive.
 	if config["device_class"] != "" && !deviceClassRegexp.MatchString(config["device_class"]) {
 		return errors.New("invalid device class '" + config["device_class"] + "'")
+	}
+
+	primaryAffinity := "1"
+
+	if config["primary_affinity"] != "" {
+		value, err := strconv.ParseFloat(config["primary_affinity"], 64)
+		if err != nil || value < 0 || value > 1 {
+			return errors.New("invalid primary affinity '" + config["primary_affinity"] + "'")
+		}
+
+		primaryAffinity = strconv.FormatFloat(value, 'f', -1, 64)
 	}
 
 	incusClient, err := incus.ConnectIncusUnixWithContext(ctx, "", nil)
@@ -356,9 +375,10 @@ func AddOSD(ctx context.Context, config map[string]string) error {
 
 		// Create the new OSD instance.
 		return deployCephContainer(ctx, server.Environment.ServerName, containerName, "ceph-osd.sh", &osdCreationInfo{
-			Host:        server.Environment.ServerName,
-			DeviceID:    encryptedDeviceID,
-			DeviceClass: deviceClass,
+			Host:            server.Environment.ServerName,
+			DeviceID:        encryptedDeviceID,
+			DeviceClass:     deviceClass,
+			PrimaryAffinity: primaryAffinity,
 		})
 	}
 
@@ -414,11 +434,50 @@ func AddOSD(ctx context.Context, config map[string]string) error {
 		return err
 	}
 
+	err = applyOSDTrim(incusClient, containerName)
+	if err != nil {
+		return err
+	}
+
 	// Provision the new OSD.
 	return execCephScript(incusClient, containerName, "ceph-osd.sh", shTemplate{
-		DEVICE_CLASS: deviceClass,
-		DEVICE_PATH:  devicePath,
+		DEVICE_CLASS:     deviceClass,
+		DEVICE_PATH:      devicePath,
+		PRIMARY_AFFINITY: primaryAffinity,
 	})
+}
+
+// ConfigureOSDTrim sets whether the OSDs of the local server trim their free space on boot.
+func ConfigureOSDTrim(ctx context.Context, enabled bool) error {
+	incusClient, err := incus.ConnectIncusUnixWithContext(ctx, "", nil)
+	if err != nil {
+		return err
+	}
+
+	// Nothing to configure if Incus isn't running.
+	server, _, err := incusClient.GetServer()
+	if err != nil {
+		return nil //nolint:nilerr
+	}
+
+	incusClient = incusClient.UseProject(projectName)
+	containerName := "ceph-osd-" + server.Environment.ServerName
+
+	// Nothing to configure if the server has no running OSD instance.
+	instance, _, err := incusClient.GetInstance(containerName)
+	if err != nil {
+		if incusapi.StatusErrorCheck(err, http.StatusNotFound) {
+			return nil
+		}
+
+		return err
+	}
+
+	if instance.StatusCode != incusapi.Running {
+		return nil
+	}
+
+	return execCephScript(incusClient, containerName, "ceph-osd-trim.sh", shTemplate{OSD_TRIM: strconv.FormatBool(enabled)})
 }
 
 // RefreshCephOCIImages refreshes the OCI image used by the Ceph containers.
@@ -433,6 +492,8 @@ func AddOSD(ctx context.Context, config map[string]string) error {
 //	oci_tag -- Optional; if specified, set the Ceph OCI image tag to the provided value.
 //	           This is useful for performing major version updates, such as from v19 to
 //	           v20, or pinning to an exact version.
+//	force   -- Optional; if "true", don't wait for Ceph to report that a container can be
+//	           safely stopped before rebuilding it.
 func RefreshCephOCIImages(ctx context.Context, config map[string]string) error {
 	// Temporarily add /opt/incus/bin to $PATH so the skopeo binary bundled with Incus
 	// can be found. We don't just add /opt/incus/bin to the incus-osd service definition
@@ -519,15 +580,51 @@ func RefreshCephOCIImages(ctx context.Context, config map[string]string) error {
 		return nil
 	}
 
-	// Rebuild all the containers.
+	// Prepare the cluster for the refresh.
+	targetMajor := ""
+
+	match := ociTagMajorRegexp.FindStringSubmatch(imageAlias)
+	if match != nil {
+		targetMajor = match[1]
+	}
+
+	err = execCephScript(incusClient, cephControlContainerNames[0], "ceph-refresh-begin.sh", shTemplate{TARGET_MAJOR: targetMajor})
+	if err == nil {
+		err = rebuildCephContainers(ctx, incusClient, cephContainers, imageAlias, config["force"] == "true")
+	}
+
+	if err != nil {
+		_ = execCephScript(incusClient, cephControlContainerNames[0], "ceph-refresh-end.sh", shTemplate{REFRESH_FAILED: "true"})
+
+		return err
+	}
+
+	return execCephScript(incusClient, cephControlContainerNames[0], "ceph-refresh-end.sh", shTemplate{})
+}
+
+// rebuildCephContainers rebuilds the Ceph containers one at a time.
+func rebuildCephContainers(ctx context.Context, incusClient incus.InstanceServer, cephContainers []string, imageAlias string, force bool) error {
+	// Only keep the active MDS daemons across a major version change.
+	for _, containerName := range cephControlContainerNames {
+		err := execCephScript(incusClient, containerName, "ceph-refresh-mds.sh", shTemplate{INST_NAME: containerName})
+		if err != nil {
+			return err
+		}
+	}
+
 	for _, containerName := range cephContainers {
+		// Wait for Ceph to tolerate the container going down.
+		if !force {
+			err := execCephScript(incusClient, containerName, "ceph-refresh-wait.sh", shTemplate{INST_NAME: containerName})
+			if err != nil {
+				return err
+			}
+		}
+
 		err := refreshCephOCIImage(ctx, containerName, imageAlias)
 		if err != nil {
 			return err
 		}
-
-		// Sleep a few seconds to allow Ceph to stabilize its state.
-		time.Sleep(10 * time.Second)
 	}
 
 	return nil
@@ -919,8 +1016,9 @@ func deployCephContainer(ctx context.Context, incusTarget string, cephContainerN
 		_ = file.Close()
 	case "ceph-osd.sh":
 		templateVars = shTemplate{
-			DEVICE_CLASS: osd.DeviceClass,
-			DEVICE_PATH:  "/dev/ceph-1",
+			DEVICE_CLASS:     osd.DeviceClass,
+			DEVICE_PATH:      "/dev/ceph-1",
+			PRIMARY_AFFINITY: osd.PrimaryAffinity,
 		}
 
 		cephConfigFiles, err := getCephClusterConfigFiles(ctx)
@@ -966,6 +1064,11 @@ func deployCephContainer(ctx context.Context, incusTarget string, cephContainerN
 	// Make sure the OSDs can identify their device.
 	if configScript == "ceph-osd.sh" {
 		err = execCephScript(incusClient, cephContainerName, "ceph-osd-device-name.sh", shTemplate{})
+		if err != nil {
+			return err
+		}
+
+		err = applyOSDTrim(incusClient, cephContainerName)
 		if err != nil {
 			return err
 		}
@@ -1317,10 +1420,34 @@ func refreshCephOCIImage(ctx context.Context, containerName string, imageAlias s
 			return err
 		}
 
+		err = applyOSDTrim(incusClient, containerName)
+		if err != nil {
+			return err
+		}
+
 		return execCephScript(incusClient, containerName, "ceph-refresh-osd.sh", shTemplate{})
 	}
 
 	return execCephScript(incusClient, containerName, "ceph-refresh.sh", shTemplate{INST_NAME: containerName})
+}
+
+// applyOSDTrim applies the trim configuration of the Ceph service to an OSD instance.
+func applyOSDTrim(incusClient incus.InstanceServer, containerName string) error {
+	cephService := api.ServiceCeph{}
+
+	resp, _, err := incusClient.RawQuery("GET", "/os/1.0/services/ceph?target="+strings.TrimPrefix(containerName, "ceph-osd-"), nil, "")
+	if err != nil {
+		return err
+	} else if resp.StatusCode != http.StatusOK {
+		return errors.New("bad response: " + resp.Error)
+	}
+
+	err = json.Unmarshal(resp.Metadata, &cephService)
+	if err != nil {
+		return err
+	}
+
+	return execCephScript(incusClient, containerName, "ceph-osd-trim.sh", shTemplate{OSD_TRIM: strconv.FormatBool(cephService.Config.OSDTrimOnBoot)})
 }
 
 // Return a list of Incus servers that currently host an OSD.

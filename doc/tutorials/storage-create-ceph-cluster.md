@@ -45,10 +45,18 @@ incus admin os application action incus -d '{"action":"ceph-add-drive","config":
 
 * `device_id`: The device ID of the raw block device to be used by the OSD.
 * `device_class`: The Ceph device class to assign to the OSD. If not specified, it's detected from the drive as `nvme`, `ssd` or `hdd`.
+* `primary_affinity`: The Ceph primary affinity to assign to the OSD, between `0` and `1`. Defaults to `1`.
 
 ## Updating deployed Ceph version
 
 Because Ceph is deployed using OCI images, it's easy to update or change the running version of Ceph. By default, IncusOS creates the Ceph containers using a major version tag, such as `v20`. As the upstream tag is changed to track the latest release, refreshing and rebuilding the Ceph containers will then automatically pick up that version. It is also possible to specify an explicit tag such as `v21` to bump Ceph to the next major version, `v20.2` to more specifically track a series of Ceph releases, or `v20.1.1` to pin to a specific version.
+
+The Ceph containers are rebuilt one at a time, control plane first. Before each container is stopped, IncusOS waits for Ceph to report that it can go down without making data unavailable. The `noout` flag is set for the duration of the refresh, unless it was already set.
+
+When the major version changes, IncusOS additionally:
+
+* Disables standby-replay and stops the standby metadata servers of any CephFS file system for the duration of the refresh. File systems with more than one active metadata server must first be reduced to `max_mds 1`.
+* Sets `require-osd-release` to the new release once all daemons are running it.
 
 ```{note}
 IncusOS will not automatically remove old, unused Ceph OCI images; this must be done manually.
@@ -57,9 +65,11 @@ IncusOS will not automatically remove old, unused Ceph OCI images; this must be 
 ### Configuration parameters
 
 * `oci_tag`: If specified, update the Ceph containers to use the specific OCI image tag; otherwise, refresh the currently used OCI image and update the Ceph containers if a newer version is available.
+* `force`: If `true`, don't wait for Ceph to report that a container can be safely stopped. This is needed on clusters which can't tolerate the loss of a server, such as those with a single OSD server.
 
 ```
 incus admin os application action incus -d '{"action":"ceph-refresh-images"}'
+incus admin os application action incus -d '{"action":"ceph-refresh-images","config":{"oci_tag":"v21"}}'
 ```
 
 ## Removing a storage drive (OSD)

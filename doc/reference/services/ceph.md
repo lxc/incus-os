@@ -22,6 +22,8 @@ The following configuration options can be set:
 
    * `client_config`: An optional map of Ceph configuration options to apply to all clients of the cluster.
 
+* `osd_trim_on_boot`: If `true`, the Ceph OSDs hosted on this server check their consistency and trim their free space before their first start after each boot. This delays the start of the OSDs, with the delay growing with the amount of data they hold.
+
 ### Examples
 
 Connect to a cluster named `ceph` using the `admin` client:
