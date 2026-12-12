@@ -838,12 +838,14 @@ func GetStorageInfo(ctx context.Context) (api.SystemStorageState, []api.SystemSt
 		var (
 			encrypted   bool
 			encryptedID string
+			isSwap      bool
 		)
 
 		keyName := luksKeyName(deviceID, wwnID)
 		if keyName != "" {
 			encrypted = true
 			encryptedID = "/dev/mapper/luks-" + keyName
+			isSwap = isSwapDevice(ctx, encryptedID)
 		}
 
 		// Populate SMART info if available.
@@ -919,6 +921,7 @@ func GetStorageInfo(ctx context.Context) (api.SystemStorageState, []api.SystemSt
 			MemberPool:      driveZpool,
 			Encrypted:       encrypted,
 			EncryptedID:     encryptedID,
+			IsSwap:          isSwap,
 		})
 	}
 

@@ -161,6 +161,7 @@ UDP
 UEFI
 UI
 UKI
+unallocated
 Uncheck
 unencrypted
 Unencrypted

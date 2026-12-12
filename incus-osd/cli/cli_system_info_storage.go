@@ -40,6 +40,11 @@ func renderStorageInfo(resp *incusapi.Response) error {
 			boot = "yes"
 		}
 
+		swap := ""
+		if drive.IsSwap {
+			swap = "yes"
+		}
+
 		encrypted := ""
 		if drive.Encrypted {
 			encrypted = "yes"
@@ -52,12 +57,13 @@ func renderStorageInfo(resp *incusapi.Response) error {
 			drive.Bus,
 			units.GetByteSizeStringIEC(int64(drive.CapacityInBytes), 2), //nolint:gosec
 			boot,
+			swap,
 			encrypted,
 			drive.MemberPool,
 		})
 	}
 
-	driveHeader := []string{"ID", "MODEL", "SERIAL", "BUS", "CAPACITY", "BOOT", "ENCRYPTED", "MEMBER POOL"}
+	driveHeader := []string{"ID", "MODEL", "SERIAL", "BUS", "CAPACITY", "BOOT", "SWAP", "ENCRYPTED", "MEMBER POOL"}
 
 	err = cli.RenderTable(os.Stdout, "table", driveHeader, driveRows, nil)
 	if err != nil {
