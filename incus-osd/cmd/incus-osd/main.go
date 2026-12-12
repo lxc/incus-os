@@ -957,6 +957,7 @@ func startActionHandler(ctx context.Context, s *state.State) {
 	s.TriggerSuspend = make(chan bool, 1)
 	s.TriggerUpdate = make(chan bool, 1)
 	s.TriggerOSOnlyUpdate = make(chan bool, 1)
+	s.TriggerNoSecureBootUpdate = make(chan bool, 1)
 	chSignal := make(chan os.Signal, 1)
 	signal.Notify(chSignal, unix.SIGTERM)
 
@@ -983,7 +984,14 @@ func startActionHandler(ctx context.Context, s *state.State) {
 
 			goto waitSignal
 		case <-s.TriggerUpdate:
-			err := update.CheckWithEmptyCache(ctx, s)
+			err := update.CheckWithEmptyCache(ctx, s, false)
+			if err != nil {
+				slog.ErrorContext(ctx, "Failed to check for updates", "err", err)
+			}
+
+			goto waitSignal
+		case <-s.TriggerNoSecureBootUpdate:
+			err := update.CheckWithEmptyCache(ctx, s, true)
 			if err != nil {
 				slog.ErrorContext(ctx, "Failed to check for updates", "err", err)
 			}
