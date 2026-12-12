@@ -148,10 +148,12 @@ type SystemNetworkEthernet struct {
 	DisableIPv6TSO         bool     `json:"disable_ipv6_tso,omitempty"         yaml:"disable_ipv6_tso,omitempty"`
 	HalfDuplex             bool     `json:"half_duplex,omitempty"              yaml:"half_duplex,omitempty"`
 	RxBufferSize           string   `json:"rx_buffer_size,omitempty"           yaml:"rx_buffer_size,omitempty"`
+	RxCoalesce             string   `json:"rx_coalesce,omitempty"              yaml:"rx_coalesce,omitempty"`
 	RxJumboBufferSize      string   `json:"rx_jumbo_buffer_size,omitempty"     yaml:"rx_jumbo_buffer_size,omitempty"`
 	RxMiniBufferSize       string   `json:"rx_mini_buffer_size,omitempty"      yaml:"rx_mini_buffer_size,omitempty"`
 	Speed                  int      `json:"speed,omitempty"                    yaml:"speed,omitempty"`
 	TxBufferSize           string   `json:"tx_buffer_size,omitempty"           yaml:"tx_buffer_size,omitempty"`
+	TxCoalesce             string   `json:"tx_coalesce,omitempty"              yaml:"tx_coalesce,omitempty"`
 	WakeOnLAN              bool     `json:"wakeonlan,omitempty"                yaml:"wakeonlan,omitempty"`
 	WakeOnLANModes         []string `json:"wakeonlan_modes,omitempty"          yaml:"wakeonlan_modes,omitempty"`
 	WakeOnLANPassword      string   `json:"wakeonlan_password,omitempty"       yaml:"wakeonlan_password,omitempty"`

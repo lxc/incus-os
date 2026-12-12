@@ -21,6 +21,10 @@ func (c *cmdAdminOSDebug) command() *cobra.Command {
 	cmd.Short = "Debug IncusOS systems"
 	cmd.Long = cli.FormatSection("Description", "Debug IncusOS systems")
 
+	// Interrupts.
+	interruptsCmd := cmdAdminOSDebugInterrupts{os: c.os}
+	cmd.AddCommand(interruptsCmd.command())
+
 	// Kernel.
 	kernelCmd := cmdAdminOSDebugKernel{os: c.os}
 	cmd.AddCommand(kernelCmd.command())
@@ -36,6 +40,10 @@ func (c *cmdAdminOSDebug) command() *cobra.Command {
 	// Network.
 	networkCmd := cmdAdminOSDebugNetwork{os: c.os}
 	cmd.AddCommand(networkCmd.command())
+
+	// Power.
+	powerCmd := cmdAdminOSDebugPower{os: c.os}
+	cmd.AddCommand(powerCmd.command())
 
 	// Processes.
 	processesCmd := cmdAdminOSDebugProcesses{os: c.os}

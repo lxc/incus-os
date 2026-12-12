@@ -1,0 +1,8 @@
+# Leave I/O scheduling to solid state drives and remote storage arrays.
+ACTION=="add|change", SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", KERNEL=="sd*|vd*|nvme*", TEST=="queue/scheduler", ATTR{queue/rotational}=="0", ATTR{queue/scheduler}="none"
+ACTION=="add|change", SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", KERNEL=="sd*", DEVPATH=="*/rport-*|*/session[0-9]*", ATTR{queue/scheduler}="none"
+ACTION=="add|change", SUBSYSTEM=="block", KERNEL=="dm-*", ENV{DM_UUID}=="mpath-*", ATTR{queue/scheduler}="none"
+
+# Complete requests on the CPU which submitted them for NVMe drives and remote storage.
+ACTION=="add|change", SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", KERNEL=="nvme*", TEST=="queue/rq_affinity", ATTR{queue/rq_affinity}="2"
+ACTION=="add|change", SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", KERNEL=="sd*", DEVPATH=="*/rport-*|*/session[0-9]*", ATTR{queue/rq_affinity}="2"

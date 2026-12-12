@@ -113,6 +113,23 @@ func (s *Server) apiSystemStorage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
+		// Apply the device rules.
+		err = storage.ValidateDeviceRules(storageStruct.Config.DeviceRules)
+		if err != nil {
+			_ = response.BadRequest(err).Render(w)
+
+			return
+		}
+
+		s.state.System.Storage.Config.DeviceRules = storageStruct.Config.DeviceRules
+
+		err = storage.ApplyDeviceRules(storageStruct.Config.DeviceRules)
+		if err != nil {
+			_ = response.InternalError(err).Render(w)
+
+			return
+		}
+
 		// Apply new schedule to the job scheduler.
 		err = s.jobScheduler.RegisterJob(scheduling.JobName(zfs.PoolScrubJob), storageStruct.Config.ScrubSchedule, zfs.ScrubAllPools, nil)
 		if err != nil {

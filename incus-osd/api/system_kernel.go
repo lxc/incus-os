@@ -19,6 +19,7 @@ type SystemKernelConfigZFS struct {
 // SystemKernelConfigCPU holds CPU-specific kernel configuration.
 type SystemKernelConfigCPU struct {
 	DisableThermalProtection bool `json:"disable_thermal_protection,omitempty" yaml:"disable_thermal_protection,omitempty"`
+	InterruptBalancing       bool `json:"interrupt_balancing,omitempty"        yaml:"interrupt_balancing,omitempty"`
 }
 
 // SystemKernelConfigConsole holds console-specific kernel configuration.
@@ -29,8 +30,10 @@ type SystemKernelConfigConsole struct {
 
 // SystemKernelConfigMemory holds memory-specific kernel configuration.
 type SystemKernelConfigMemory struct {
-	PersistentHugepages int    `json:"persistent_hugepages" yaml:"persistent_hugepages"`
-	ZramSwapSize        string `json:"zram_swap_size"       yaml:"zram_swap_size"`
+	NUMABalancing        string `json:"numa_balancing,omitempty"        yaml:"numa_balancing,omitempty"`
+	PersistentHugepages  int    `json:"persistent_hugepages"            yaml:"persistent_hugepages"`
+	TransparentHugepages string `json:"transparent_hugepages,omitempty" yaml:"transparent_hugepages,omitempty"`
+	ZramSwapSize         string `json:"zram_swap_size"                  yaml:"zram_swap_size"`
 }
 
 // SystemKernelConfigNetwork holds network-specific kernel configuration.
@@ -76,7 +79,9 @@ type SystemKernelStateClock struct {
 
 // SystemKernelStateMemory represents state for the system's kernel-level memory configuration.
 type SystemKernelStateMemory struct {
-	ZramSwap *SystemKernelStateMemoryZramSwap `json:"zram_swap,omitempty" yaml:"zram_swap,omitempty"`
+	NUMABalancing        string                           `json:"numa_balancing,omitempty"        yaml:"numa_balancing,omitempty"`
+	TransparentHugepages string                           `json:"transparent_hugepages,omitempty" yaml:"transparent_hugepages,omitempty"`
+	ZramSwap             *SystemKernelStateMemoryZramSwap `json:"zram_swap,omitempty"             yaml:"zram_swap,omitempty"`
 }
 
 // SystemKernelStateMemoryZramSwap reports statistics about the configured zram-backed swap device, if present.

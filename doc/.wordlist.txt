@@ -102,6 +102,7 @@ networkctl
 NICs
 NQN
 NTP
+NUMA
 Nvidia
 NVMe
 NVRAM

@@ -60,6 +60,30 @@ The kernel version, architecture, processor details and the list of loaded kerne
 incus admin os debug kernel
 ```
 
+## Interrupts
+
+The device interrupts, along with their affinity and the CPUs handling them, can be retrieved by running
+
+```
+incus admin os debug interrupts
+```
+
+The counts are since the system started unless a sampling duration in seconds is set with `--duration`. The totals per CPU can be shown instead by passing `--per-cpu`.
+
+A few CPUs handling most of the interrupts of a busy device, with an affinity that would allow more, suggests that enabling `interrupt_balancing` in the [kernel configuration](system/kernel.md) may help.
+
+## CPU idle states
+
+The CPU idle states, along with their exit latency and the share of time the CPUs spent in each, can be retrieved by running
+
+```
+incus admin os debug power
+```
+
+The use is since the system started unless a sampling duration in seconds is set with `--duration`. The JSON and YAML formats also include the current CPU frequencies.
+
+CPUs spending most of their time in idle states with a high exit latency add that latency to latency-sensitive workloads, such as storage with few requests in flight. This can be avoided by setting `max_idle_state` in the [power configuration](system/power.md).
+
 ## System metrics
 
 A report of the system metrics can be retrieved by running
@@ -97,6 +121,16 @@ incus admin os debug storage trace sda --action discard --duration 60
 ```
 
 Only one trace can run at a time.
+
+The latency of the requests sent to a block device can be measured by running
+
+```
+incus admin os debug storage latency <device>
+```
+
+The requests are traced for 10 seconds unless another duration is set with `--duration`. The result shows the number of requests and their latency for reads, writes, writes with forced unit access, cache flushes and discards. A histogram is shown instead when passing `--histogram`.
+
+This measures the time between a request being sent to the device and its completion, so excludes any time spent in the instance or in the layers above the device. For a multipath NVMe device, the requests sent over all of its paths are covered. Other devices which don't process requests themselves, such as device mapper devices, report nothing, in which case the underlying devices should be measured instead.
 
 ## Secure Boot
 

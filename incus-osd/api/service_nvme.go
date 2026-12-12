@@ -22,13 +22,15 @@ type ServiceNVMEController struct {
 type ServiceNVMESubsystem struct {
 	Name        string                  `json:"name"        yaml:"name"`
 	NQN         string                  `json:"nqn"         yaml:"nqn"`
+	IOPolicy    string                  `json:"io_policy"   yaml:"io_policy"`
 	Controllers []ServiceNVMEController `json:"controllers" yaml:"controllers"`
 }
 
 // ServiceNVMEConfig represents additional configuration for the NVME service.
 type ServiceNVMEConfig struct {
-	Enabled bool                `json:"enabled" yaml:"enabled"`
-	Targets []ServiceNVMETarget `json:"targets" yaml:"targets"`
+	Enabled  bool                `json:"enabled"             yaml:"enabled"`
+	IOPolicy string              `json:"io_policy,omitempty" yaml:"io_policy,omitempty"`
+	Targets  []ServiceNVMETarget `json:"targets"             yaml:"targets"`
 }
 
 // ServiceNVME represents the state and configuration of the NVME service.

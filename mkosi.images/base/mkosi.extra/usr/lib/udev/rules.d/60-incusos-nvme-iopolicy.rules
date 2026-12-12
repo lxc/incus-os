@@ -1,0 +1,2 @@
+# Spread I/O across all the active paths of multipath NVMe subsystems.
+ACTION=="add|change", SUBSYSTEM=="nvme-subsystem", ATTR{subsystype}=="nvm", ATTR{iopolicy}="queue-depth"

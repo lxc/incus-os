@@ -164,15 +164,117 @@ type smartOutput struct {
 		DataUnitsWritten int `json:"data_units_written"`
 		AvailableSpare   int `json:"available_spare"`
 		PercentageUsed   int `json:"percentage_used"`
+		MediaErrors      int `json:"media_errors"`
+		UnsafeShutdowns  int `json:"unsafe_shutdowns"`
 	} `json:"nvme_smart_health_information_log"`
 	ATASmartAttributes struct {
 		Table []struct {
-			Name string `json:"name"`
-			Raw  struct {
+			Name  string `json:"name"`
+			Value int    `json:"value"`
+			Raw   struct {
 				Value int `json:"value"`
 			} `json:"raw"`
 		} `json:"table"`
 	} `json:"ata_smart_attributes"`
+}
+
+// status returns the SMART information of the drive, or nil if not supported.
+func (s *smartOutput) status() *api.SystemStorageDriveSMART {
+	if !s.SMARTSupport.Available {
+		return nil
+	}
+
+	smartStatus := &api.SystemStorageDriveSMART{}
+
+	smartStatus.Enabled = s.SMARTSupport.Enabled
+	smartStatus.Passed = s.SMARTStatus.Passed
+
+	if s.err != nil {
+		smartStatus.Error = fmt.Sprintf("Bad SMART data from drive: %v", s.err)
+	}
+
+	if s.PowerOnTime.Hours > 0 {
+		smartStatus.PowerOnHours = s.PowerOnTime.Hours
+	}
+
+	if s.Temperature.Current > 0 {
+		smartStatus.TemperatureCelsius = s.Temperature.Current
+	}
+
+	// NVME handling.
+	if s.NVMESmartHealthInformationLog.PercentageUsed > 0 {
+		smartStatus.PercentageUsed = s.NVMESmartHealthInformationLog.PercentageUsed
+	}
+
+	if s.NVMESmartHealthInformationLog.DataUnitsRead > 0 {
+		smartStatus.DataUnitsRead = s.NVMESmartHealthInformationLog.DataUnitsRead
+	}
+
+	if s.NVMESmartHealthInformationLog.DataUnitsWritten > 0 {
+		smartStatus.DataUnitsWritten = s.NVMESmartHealthInformationLog.DataUnitsWritten
+	}
+
+	if s.NVMESmartHealthInformationLog.AvailableSpare > 0 {
+		smartStatus.AvailableSpare = s.NVMESmartHealthInformationLog.AvailableSpare
+	}
+
+	if s.NVMESmartHealthInformationLog.MediaErrors > 0 {
+		smartStatus.MediaErrors = s.NVMESmartHealthInformationLog.MediaErrors
+	}
+
+	if s.NVMESmartHealthInformationLog.UnsafeShutdowns > 0 {
+		smartStatus.UnsafeShutdowns = s.NVMESmartHealthInformationLog.UnsafeShutdowns
+	}
+
+	// ATA handling.
+	ataAttributes := map[string]int{}
+	ataNormalized := map[string]int{}
+
+	for _, attr := range s.ATASmartAttributes.Table {
+		ataAttributes[attr.Name] = attr.Raw.Value
+		ataNormalized[attr.Name] = attr.Value
+	}
+
+	if ataAttributes["Raw_Read_Error_Rate"] > 0 {
+		smartStatus.RawReadErrorRate = ataAttributes["Raw_Read_Error_Rate"]
+	}
+
+	if ataAttributes["Seek_Error_Rate"] > 0 {
+		smartStatus.SeekErrorRate = ataAttributes["Seek_Error_Rate"]
+	}
+
+	if ataAttributes["Reallocated_Sector_Ct"] > 0 {
+		smartStatus.ReallocatedSectors = ataAttributes["Reallocated_Sector_Ct"]
+	}
+
+	// The names of the remaining attributes vary by vendor.
+	for _, name := range []string{"Reported_Uncorrect", "Uncorrectable_Error_Cnt"} {
+		if ataAttributes[name] > 0 {
+			smartStatus.MediaErrors = ataAttributes[name]
+		}
+	}
+
+	for _, name := range []string{"UDMA_CRC_Error_Count", "CRC_Error_Count"} {
+		if ataAttributes[name] > 0 {
+			smartStatus.CRCErrors = ataAttributes[name]
+		}
+	}
+
+	for _, name := range []string{"POR_Recovery_Count", "Unsafe_Shutdown_Count", "Unexpect_Power_Loss_Ct"} {
+		if ataAttributes[name] > 0 {
+			smartStatus.UnsafeShutdowns = ataAttributes[name]
+		}
+	}
+
+	// The normalized value of the wear attributes is the percentage of life left.
+	for _, name := range []string{"Wear_Leveling_Count", "Media_Wearout_Indicator", "Percent_Lifetime_Remain", "SSD_Life_Left"} {
+		lifeLeft, ok := ataNormalized[name]
+		if ok && lifeLeft > 0 && lifeLeft < 100 {
+			smartStatus.PercentageUsed = 100 - lifeLeft
+		}
+	}
+
+	return smartStatus
 }
 
 // GetUnderlyingDevice figures out and returns the underlying device that IncusOS is running from.
@@ -846,62 +948,6 @@ func GetStorageInfo(ctx context.Context) (api.SystemStorageState, []api.SystemSt
 			encryptedID = "/dev/mapper/luks-" + keyName
 		}
 
-		// Populate SMART info if available.
-		smartStatus := new(api.SystemStorageDriveSMART)
-		if smart.SMARTSupport.Available { //nolint:nestif
-			smartStatus.Enabled = smart.SMARTSupport.Enabled
-			smartStatus.Passed = smart.SMARTStatus.Passed
-
-			if smart.err != nil {
-				smartStatus.Error = fmt.Sprintf("Bad SMART data from drive: %v", smart.err)
-			}
-
-			if smart.PowerOnTime.Hours > 0 {
-				smartStatus.PowerOnHours = smart.PowerOnTime.Hours
-			}
-
-			if smart.Temperature.Current > 0 {
-				smartStatus.TemperatureCelsius = smart.Temperature.Current
-			}
-
-			// NVME handling.
-			if smart.NVMESmartHealthInformationLog.PercentageUsed > 0 {
-				smartStatus.PercentageUsed = smart.NVMESmartHealthInformationLog.PercentageUsed
-			}
-
-			if smart.NVMESmartHealthInformationLog.DataUnitsRead > 0 {
-				smartStatus.DataUnitsRead = smart.NVMESmartHealthInformationLog.DataUnitsRead
-			}
-
-			if smart.NVMESmartHealthInformationLog.DataUnitsWritten > 0 {
-				smartStatus.DataUnitsWritten = smart.NVMESmartHealthInformationLog.DataUnitsWritten
-			}
-
-			if smart.NVMESmartHealthInformationLog.AvailableSpare > 0 {
-				smartStatus.AvailableSpare = smart.NVMESmartHealthInformationLog.AvailableSpare
-			}
-
-			// ATA handling.
-			ataAttributes := map[string]int{}
-			for _, attr := range smart.ATASmartAttributes.Table {
-				ataAttributes[attr.Name] = attr.Raw.Value
-			}
-
-			if ataAttributes["Raw_Read_Error_Rate"] > 0 {
-				smartStatus.RawReadErrorRate = ataAttributes["Raw_Read_Error_Rate"]
-			}
-
-			if ataAttributes["Seek_Error_Rate"] > 0 {
-				smartStatus.SeekErrorRate = ataAttributes["Seek_Error_Rate"]
-			}
-
-			if ataAttributes["Reallocated_Sector_Ct"] > 0 {
-				smartStatus.ReallocatedSectors = ataAttributes["Reallocated_Sector_Ct"]
-			}
-		} else {
-			smartStatus = nil
-		}
-
 		ret.Drives = append(ret.Drives, api.SystemStorageDrive{
 			ID:              deviceID,
 			ModelFamily:     modelFamily,
@@ -913,9 +959,11 @@ func GetStorageInfo(ctx context.Context) (api.SystemStorageState, []api.SystemSt
 			Multipath:       IsMultipathDevice(ctx, drive.KName),
 			Removable:       drive.RM,
 			Remote:          isRemote,
+			Transport:       driveTransport(filepath.Base(drive.KName)),
+			Queue:           getDriveQueue(filepath.Base(drive.KName)),
 			WWN:             wwn,
 			WWNID:           wwnID,
-			SMART:           smartStatus,
+			SMART:           smart.status(),
 			MemberPool:      driveZpool,
 			Encrypted:       encrypted,
 			EncryptedID:     encryptedID,

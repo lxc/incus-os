@@ -88,6 +88,8 @@ Interfaces and bonds accept an `ethernet` option to configure offloading and oth
 
 * `rx_buffer_size`, `rx_jumbo_buffer_size`, `rx_mini_buffer_size` and `tx_buffer_size`: The number of entries in the matching ring buffer, either a positive number or `max` to use the largest size supported by the device.
 
+* `rx_coalesce` and `tx_coalesce`: How long the device may delay its receive and transmit interrupts to batch packets, either a number of microseconds or `adaptive` to let the driver adjust it to the traffic. `0` raises an interrupt for every packet, which gives the lowest latency for storage traffic at the cost of more CPU time. When unset, the driver default is used. Not all devices support this.
+
 * `wakeonlan`: If `true`, enable Wake-on-LAN on the device.
 
 * `wakeonlan_modes`: A list of Wake-on-LAN modes to enable, defaults to `magic`. For the supported values, refer to systemd's [`WakeOnLan` link configuration option](https://www.freedesktop.org/software/systemd/man/latest/systemd.link.html#WakeOnLan=).

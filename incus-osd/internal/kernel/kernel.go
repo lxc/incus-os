@@ -16,6 +16,7 @@ import (
 	"github.com/lxc/incus/v7/shared/subprocess"
 	"github.com/lxc/incus/v7/shared/units"
 	"github.com/vishvananda/netlink"
+	"golang.org/x/sys/unix"
 
 	"github.com/lxc/incus-os/incus-osd/api"
 	"github.com/lxc/incus-os/incus-osd/internal/systemd"
@@ -32,6 +33,17 @@ func ApplyKernelConfiguration(ctx context.Context, config api.SystemKernelConfig
 
 	// Update network sysctl configuration.
 	err = updateSysctlConfig(ctx, config.Network, config.Memory)
+	if err != nil {
+		return err
+	}
+
+	// Update the transparent hugepages mode.
+	transparentHugepages := ""
+	if config.Memory != nil {
+		transparentHugepages = config.Memory.TransparentHugepages
+	}
+
+	err = applyTransparentHugepages(transparentHugepages)
 	if err != nil {
 		return err
 	}
@@ -71,7 +83,8 @@ func ApplyKernelConfiguration(ctx context.Context, config api.SystemKernelConfig
 		}
 	}
 
-	return nil
+	// Apply the interrupt balancing setting.
+	return ApplyInterruptBalancing(ctx, config.CPU != nil && config.CPU.InterruptBalancing)
 }
 
 // sriovLinkUpDrivers lists the network drivers that require the physical link to be
@@ -519,8 +532,9 @@ func updateSysctlConfig(ctx context.Context, netConfig *api.SystemKernelConfigNe
 	}
 
 	// Perform simple validation checks.
-	if memConfig.PersistentHugepages < 0 {
-		return errors.New("persistent hugepages count cannot be negative")
+	err := validateMemoryConfig(memConfig)
+	if err != nil {
+		return err
 	}
 
 	if netConfig.BufferSize < 0 {
@@ -545,7 +559,7 @@ func updateSysctlConfig(ctx context.Context, netConfig *api.SystemKernelConfigNe
 	}
 
 	// Remove the existing configuration files, if they exist.
-	err := os.Remove("/etc/sysctl.d/99-local-sysctl.conf")
+	err = os.Remove("/etc/sysctl.d/99-local-sysctl.conf")
 	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
@@ -567,6 +581,48 @@ func updateSysctlConfig(ctx context.Context, netConfig *api.SystemKernelConfigNe
 	_, err = fmt.Fprintf(fd, "vm.nr_hugepages = %d\n", memConfig.PersistentHugepages)
 	if err != nil {
 		return err
+	}
+
+	// Compressed swap is cheap and has no use for read-ahead.
+	swappiness := 60
+	pageCluster := 3
+
+	if zramSwapEnabled(memConfig) {
+		swappiness = 100
+		pageCluster = 0
+	}
+
+	_, err = fmt.Fprintf(fd, "vm.swappiness = %d\nvm.page-cluster = %d\n", swappiness, pageCluster)
+	if err != nil {
+		return err
+	}
+
+	// Cap the writeback thresholds, the percentage based defaults are far too high on large memory systems.
+	var info unix.Sysinfo_t
+
+	err = unix.Sysinfo(&info)
+	if err != nil {
+		return err
+	}
+
+	memory := info.Totalram * uint64(info.Unit)
+
+	_, err = fmt.Fprintf(fd, "vm.dirty_background_bytes = %d\nvm.dirty_bytes = %d\n", min(memory/10, 256<<20), min(memory/5, 1<<30))
+	if err != nil {
+		return err
+	}
+
+	// The kernel default depends on the system topology, so only set it when asked to.
+	if memConfig.NUMABalancing != "" {
+		balancing := 0
+		if memConfig.NUMABalancing == "enabled" {
+			balancing = 1
+		}
+
+		_, err = fmt.Fprintf(fd, "kernel.numa_balancing = %d\n", balancing)
+		if err != nil {
+			return err
+		}
 	}
 
 	if netConfig.BufferSize != 0 {

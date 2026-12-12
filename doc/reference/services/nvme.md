@@ -10,6 +10,8 @@ The following configuration options can be set:
 
 * `enabled`: If `true`, enable the NVMe service.
 
+* `io_policy`: Optional; how I/O is spread across the paths of a subsystem with more than one, one of `numa`, `round-robin` or `queue-depth`. Defaults to `queue-depth`, which sends each request down the path with the fewest requests in flight. The policy in use is shown for each subsystem in the state.
+
 * `targets`: An array of NVMe targets, each of which consists of:
 
    * `transport`: The transport type, either `tcp` or `fc`.

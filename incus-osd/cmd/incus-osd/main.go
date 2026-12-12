@@ -22,6 +22,7 @@ import (
 	"go.yaml.in/yaml/v4"
 	"golang.org/x/sys/unix"
 
+	"github.com/lxc/incus-os/incus-osd/api"
 	"github.com/lxc/incus-os/incus-osd/certs"
 	"github.com/lxc/incus-os/incus-osd/internal/applications"
 	"github.com/lxc/incus-os/incus-osd/internal/install"
@@ -601,6 +602,21 @@ func startup(ctx context.Context, s *state.State) error { //nolint:revive
 	err = power.ApplyPowerConfiguration(ctx, s.System.Power.Config)
 	if err != nil {
 		slog.WarnContext(ctx, "Unable to apply power management configuration: "+err.Error())
+	}
+
+	// Apply the storage device rules to the current drives and to those showing up later.
+	err = storage.ApplyDeviceRules(s.System.Storage.Config.DeviceRules)
+	if err != nil {
+		slog.WarnContext(ctx, "Unable to apply storage device rules: "+err.Error())
+	}
+
+	err = storage.WatchDeviceRules(ctx, func() []api.SystemStorageDeviceRule {
+		return s.System.Storage.Config.DeviceRules
+	}, func(err error) {
+		slog.WarnContext(ctx, "Unable to apply storage device rules: "+err.Error())
+	})
+	if err != nil {
+		slog.WarnContext(ctx, "Unable to watch for new storage devices: "+err.Error())
 	}
 
 	// Get the machine ID.

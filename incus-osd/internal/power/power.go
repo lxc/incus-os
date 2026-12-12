@@ -7,7 +7,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -34,6 +36,10 @@ var frequencyBoostingControls = []frequencyBoostingControl{
 	{path: noTurboPath, disabledValue: "1", enabledValue: "0"},
 	{path: cpufreqBoostPath, disabledValue: "0", enabledValue: "1"},
 }
+
+const cpu0IdlePath = "/sys/devices/system/cpu/cpu0/cpuidle/"
+
+const haltPollPath = "/sys/module/kvm/parameters/halt_poll_ns"
 
 // ErrInvalidConfig is returned when the configuration doesn't pass the validation check.
 var ErrInvalidConfig = errors.New("invalid power configuration")
@@ -63,6 +69,8 @@ func ApplyPowerConfiguration(ctx context.Context, config api.SystemPowerConfig) 
 	reverter.Add(func() {
 		_ = applyCPUScalingGovernor(currentState.CPU.ScalingGovernor)
 		_ = applyCPUEnergyPerformancePreference(currentState.CPU.EnergyPerformancePreference)
+		_ = applyCPUMaxIdleState(currentState.CPU.MaxIdleState)
+		_ = applyHaltPolling(currentState.CPU.HaltPolling)
 
 		if screenConfigChanged {
 			_ = applyScreenBlankTimeout(currentState.Screen.BlankTimeout)
@@ -71,12 +79,15 @@ func ApplyPowerConfiguration(ctx context.Context, config api.SystemPowerConfig) 
 		_ = applyCPUFrequencyBoosting(currentState.CPU.FrequencyBoosting)
 	})
 
-	// Apply the power configuration for CPU.
+	// Apply the power configuration for CPU, an empty one restores what has a known default.
+	cpuConfig := api.SystemPowerConfigCPU{}
 	if config.CPU != nil {
-		err := applyPowerConfigurationCPU(*config.CPU)
-		if err != nil {
-			return err
-		}
+		cpuConfig = *config.CPU
+	}
+
+	err = applyPowerConfigurationCPU(cpuConfig)
+	if err != nil {
+		return err
 	}
 
 	// Apply the power configuration for the console screen.
@@ -120,6 +131,16 @@ func validatePowerConfigurationCPU(config api.SystemPowerConfigCPU) error {
 	}
 
 	err = validateSysfsString("energy performance preference", config.EnergyPerformancePreference, cpu0FreqPath+"energy_performance_available_preferences")
+	if err != nil {
+		return err
+	}
+
+	err = validateCPUMaxIdleState(config.MaxIdleState)
+	if err != nil {
+		return err
+	}
+
+	err = validateHaltPolling(config.HaltPolling)
 	if err != nil {
 		return err
 	}
@@ -176,6 +197,161 @@ func applyPowerConfigurationCPU(config api.SystemPowerConfigCPU) error {
 	err = applyCPUFrequencyBoosting(config.FrequencyBoosting)
 	if err != nil {
 		return err
+	}
+
+	// Apply CPU max idle state config.
+	err = applyCPUMaxIdleState(config.MaxIdleState)
+	if err != nil {
+		return err
+	}
+
+	// Apply the virtual CPU halt polling config.
+	return applyHaltPolling(config.HaltPolling)
+}
+
+// validateHaltPolling returns an error if the provided halt polling time in microseconds isn't usable.
+func validateHaltPolling(value string) error {
+	if value == "" {
+		return nil
+	}
+
+	current, err := readSysfsString(haltPollPath)
+	if err != nil {
+		return err
+	}
+
+	if current == "" {
+		return fmt.Errorf("%w: halt polling is not available on this system", ErrInvalidConfig)
+	}
+
+	duration, err := strconv.ParseUint(value, 10, 32)
+	if err != nil || duration > 10000 {
+		return fmt.Errorf("%w: halt polling must be between 0 and 10000 microseconds", ErrInvalidConfig)
+	}
+
+	return nil
+}
+
+// applyHaltPolling sets how long an idle virtual CPU is polled for before its thread is put to sleep.
+func applyHaltPolling(value string) error {
+	current, err := readSysfsString(haltPollPath)
+	if err != nil || current == "" {
+		return err
+	}
+
+	// Restore the kernel default when unset.
+	if value == "" {
+		value = "200"
+		if runtime.GOARCH == "arm64" {
+			value = "500"
+		}
+	}
+
+	duration, err := strconv.ParseUint(value, 10, 32)
+	if err != nil {
+		return err
+	}
+
+	return writeSysfs(haltPollPath, strconv.FormatUint(duration*1000, 10))
+}
+
+// getHaltPolling returns the virtual CPU halt polling time in microseconds, or empty if unavailable.
+func getHaltPolling() (string, error) {
+	value, err := readSysfsString(haltPollPath)
+	if err != nil || value == "" {
+		return "", err
+	}
+
+	duration, err := strconv.ParseUint(value, 10, 64)
+	if err != nil {
+		return "", err
+	}
+
+	return strconv.FormatUint(duration/1000, 10), nil
+}
+
+// getCPUIdleStates returns the idle states of the first CPU, shallowest first.
+func getCPUIdleStates() ([]string, error) {
+	states := []string{}
+
+	for i := 0; ; i++ {
+		name, err := readSysfsString(fmt.Sprintf("%sstate%d/name", cpu0IdlePath, i))
+		if err != nil {
+			return nil, err
+		}
+
+		if name == "" {
+			break
+		}
+
+		states = append(states, name)
+	}
+
+	return states, nil
+}
+
+// getCPUMaxIdleState returns the deepest enabled idle state of the first CPU.
+func getCPUMaxIdleState(states []string) (string, error) {
+	maxState := ""
+
+	for i, name := range states {
+		disabled, err := readSysfsString(fmt.Sprintf("%sstate%d/disable", cpu0IdlePath, i))
+		if err != nil {
+			return "", err
+		}
+
+		if disabled == "0" {
+			maxState = name
+		}
+	}
+
+	return maxState, nil
+}
+
+// validateCPUMaxIdleState returns an error if the provided idle state isn't available.
+func validateCPUMaxIdleState(state string) error {
+	if state == "" {
+		return nil
+	}
+
+	states, err := getCPUIdleStates()
+	if err != nil {
+		return err
+	}
+
+	if len(states) == 0 {
+		return fmt.Errorf("%w: max idle state is not available on this system", ErrInvalidConfig)
+	}
+
+	if !slices.Contains(states, state) {
+		return fmt.Errorf("%w: max idle state %q is not available (available: %s)", ErrInvalidConfig, state, strings.Join(states, ", "))
+	}
+
+	return nil
+}
+
+// applyCPUMaxIdleState disables the idle states deeper than the provided one on all CPUs.
+func applyCPUMaxIdleState(state string) error {
+	if state == "" {
+		return nil
+	}
+
+	states, err := getCPUIdleStates()
+	if err != nil {
+		return err
+	}
+
+	disable := "0"
+
+	for i, name := range states {
+		err := writeSysfs(fmt.Sprintf("/sys/devices/system/cpu/cpu*/cpuidle/state%d/disable", i), disable)
+		if err != nil {
+			return err
+		}
+
+		if name == state {
+			disable = "1"
+		}
 	}
 
 	return nil
@@ -313,6 +489,21 @@ func getPowerStateCPU() (api.SystemPowerStateCPU, error) {
 		}
 	}
 
+	availableIdleStates, err := getCPUIdleStates()
+	if err != nil {
+		return api.SystemPowerStateCPU{}, err
+	}
+
+	maxIdleState, err := getCPUMaxIdleState(availableIdleStates)
+	if err != nil {
+		return api.SystemPowerStateCPU{}, err
+	}
+
+	haltPolling, err := getHaltPolling()
+	if err != nil {
+		return api.SystemPowerStateCPU{}, err
+	}
+
 	return api.SystemPowerStateCPU{
 		ScalingDriver:                         scalingDriver,
 		ScalingGovernor:                       scalingGovernor,
@@ -320,6 +511,9 @@ func getPowerStateCPU() (api.SystemPowerStateCPU, error) {
 		EnergyPerformancePreference:           energyPerformancePreference,
 		EnergyPerformanceAvailablePreferences: energyPerformanceAvailablePreferences,
 		FrequencyBoosting:                     frequencyBoosting,
+		MaxIdleState:                          maxIdleState,
+		AvailableIdleStates:                   availableIdleStates,
+		HaltPolling:                           haltPolling,
 	}, nil
 }
 
