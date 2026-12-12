@@ -676,6 +676,9 @@ definitions:
                     type: integer
                 type: array
                 x-go-name: VLANTags
+            vrf:
+                type: string
+                x-go-name: VRF
         title: SystemNetworkBond contains information about a network bond.
         type: object
         x-go-package: github.com/lxc/incus-os/incus-osd/api
@@ -770,6 +773,11 @@ definitions:
                     $ref: '#/definitions/SystemNetworkVLAN'
                 type: array
                 x-go-name: VLANs
+            vrfs:
+                items:
+                    $ref: '#/definitions/SystemNetworkVRF'
+                type: array
+                x-go-name: VRFs
             wireguard:
                 items:
                     $ref: '#/definitions/SystemNetworkWireguard'
@@ -929,6 +937,9 @@ definitions:
                     type: integer
                 type: array
                 x-go-name: VLANTags
+            vrf:
+                type: string
+                x-go-name: VRF
         title: SystemNetworkInterface contains information about a network interface.
         type: object
         x-go-package: github.com/lxc/incus-os/incus-osd/api
@@ -1073,6 +1084,9 @@ definitions:
             name:
                 type: string
                 x-go-name: Name
+            vrf:
+                type: string
+                x-go-name: VRF
         type: object
         x-go-package: github.com/lxc/incus-os/incus-osd/api
     SystemNetworkLoopbackDNS:
@@ -1220,7 +1234,54 @@ definitions:
                     $ref: '#/definitions/SystemNetworkRoute'
                 type: array
                 x-go-name: Routes
+            vrf:
+                type: string
+                x-go-name: VRF
         title: SystemNetworkVLAN contains information about a network vlan.
+        type: object
+        x-go-package: github.com/lxc/incus-os/incus-osd/api
+    SystemNetworkVRF:
+        properties:
+            default_vrf_routes:
+                description: Destinations in the VRF that the default VRF routes into the VRF.
+                items:
+                    type: string
+                type: array
+                x-go-name: DefaultVRFRoutes
+            name:
+                type: string
+                x-go-name: Name
+            routes:
+                description: Routes in the table of the VRF that don't belong to a member, such as blackhole routes or route leaks.
+                items:
+                    $ref: '#/definitions/SystemNetworkVRFRoute'
+                type: array
+                x-go-name: Routes
+            table:
+                description: Routing table used by the VRF.
+                format: int64
+                type: integer
+                x-go-name: Table
+        title: SystemNetworkVRF contains information about a VRF (virtual routing and forwarding) device.
+        type: object
+        x-go-package: github.com/lxc/incus-os/incus-osd/api
+    SystemNetworkVRFRoute:
+        properties:
+            to:
+                description: Destination of the route.
+                type: string
+                x-go-name: To
+            type:
+                description: 'Type of the route: "blackhole", "unreachable" or "prohibit". Can''t be used together with VRF.'
+                type: string
+                x-go-name: Type
+            vrf:
+                description: |-
+                    VRF in which the lookup of the destination continues, or "default" for the default VRF. Can't be
+                    used together with Type.
+                type: string
+                x-go-name: VRF
+        title: SystemNetworkVRFRoute contains information about a route in the table of a VRF.
         type: object
         x-go-package: github.com/lxc/incus-os/incus-osd/api
     SystemNetworkWireguard:
@@ -1267,6 +1328,9 @@ definitions:
                     $ref: '#/definitions/SystemNetworkRoute'
                 type: array
                 x-go-name: Routes
+            vrf:
+                type: string
+                x-go-name: VRF
         title: SystemNetworkWireguard contains information about a wireguard interface.
         type: object
         x-go-package: github.com/lxc/incus-os/incus-osd/api
