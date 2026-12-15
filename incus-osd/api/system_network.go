@@ -42,7 +42,7 @@ type SystemNetworkConfig struct {
 	// If true, when bringing up the network don't wait for DNS and NTP to be configured and
 	// available before continuing. Most systems shouldn't need to set this, and when enabled
 	// initial update checks may fail due to being unable to resolve hostnames.
-	IgnoreServiceChecks bool `json:"ignore_service_checks" yaml:"ignore_service_checks"`
+	IgnoreServiceChecks bool `json:"ignore_service_checks,omitempty" yaml:"ignore_service_checks,omitempty"`
 
 	DNS   *SystemNetworkDNS   `json:"dns,omitempty"   yaml:"dns,omitempty"`
 	Time  *SystemNetworkTime  `json:"time,omitempty"  yaml:"time,omitempty"`
