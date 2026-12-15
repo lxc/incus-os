@@ -160,7 +160,7 @@
         ]
     },
     "migration-manager": {
-        "version": "v0.8.3",
+        "version": "v0.8.4",
         "repo": "https://github.com/FuturFusion/migration-manager.git",
         "build_targets": [
             [
@@ -199,7 +199,7 @@
         ]
     },
     "netbird": {
-        "version": "v0.84.1",
+        "version": "v0.85.1",
         "repo": "https://github.com/netbirdio/netbird.git",
         "build_targets": [
             [
@@ -219,7 +219,7 @@
         ]
     },
     "openfga": {
-        "version": "v1.23.0",
+        "version": "v1.23.1",
         "repo": "https://github.com/openfga/openfga.git",
         "build_targets": [
             [
@@ -307,7 +307,7 @@
         ]
     },
     "tailscale": {
-        "version": "v1.106.4",
+        "version": "v1.106.5",
         "repo": "https://github.com/tailscale/tailscale.git",
         "github_release": true,
         "build_targets": [
