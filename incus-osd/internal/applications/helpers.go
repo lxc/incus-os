@@ -317,6 +317,9 @@ func createTarArchive(archiveRoot string, excludePaths []string, archive io.Writ
 		}
 
 		switch {
+		case info.Mode()&os.ModeSocket == os.ModeSocket:
+			// Sockets only make sense for the running application, so skip them.
+			return nil
 		case info.Mode().IsDir():
 			// Create the header for the directory.
 			header := &tar.Header{
