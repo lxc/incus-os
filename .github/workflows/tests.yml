@@ -101,6 +101,7 @@ jobs:
             mtools \
             pkgconf \
             pipx \
+            python3-venv \
             qemu-utils
 
       - name: Setup Incus

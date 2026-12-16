@@ -47,6 +47,7 @@ jobs:
             pigz \
             pkgconf \
             pipx \
+            python3-venv \
             python3-requests \
             qemu-utils \
             zip
