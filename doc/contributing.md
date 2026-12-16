@@ -12,7 +12,7 @@ as well.
 
 Begin by ensuring that the required build dependencies are installed:
 
-    sudo apt install devscripts golang-any libnbd-dev mkosi
+    sudo apt install devscripts golang-any libnbd-dev mkosi python3-venv
 
 When building locally, during the initial build various development Secure
 Boot certificates will be generated so the resulting build artifacts can be
