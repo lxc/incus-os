@@ -1233,6 +1233,14 @@ func (s *Server) apiApplicationsSwitchVersion(w http.ResponseWriter, r *http.Req
 		return
 	}
 
+	// Persist the new version so it survives an unclean restart.
+	err = s.state.Save()
+	if err != nil {
+		_ = response.InternalError(err).Render(w)
+
+		return
+	}
+
 	// Restart the application
 	if app.IsPrimary() {
 		// If we're restarting the primary application, run in its own gofunc to allow the HTTP
