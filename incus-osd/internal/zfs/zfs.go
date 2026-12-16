@@ -46,27 +46,14 @@ func LoadPools(ctx context.Context, s *state.State) error {
 
 	// For each pool we manage, import the pool and load its encryption key.
 	for _, pool := range pools {
-		_, err = subprocess.RunCommandContext(ctx, "zpool", "import", pool)
+		err = loadPool(ctx, pool)
 		if err != nil {
-			// If the pool doesn't exist, log a warning and allow startup to continue.
-			if strings.Contains(err.Error(), "cannot import '"+pool+"': no such pool available") {
-				slog.WarnContext(ctx, "Unable to import storage pool '"+pool+"', its contents will be unavailable")
-
-				continue
-			}
-
-			// If the pool is already imported, don't return an error.
-			if !strings.Contains(err.Error(), "cannot import '"+pool+"': a pool with that name already exists") {
+			// Only the "local" pool is required to start the system.
+			if pool == "local" {
 				return err
 			}
-		}
 
-		_, err = subprocess.RunCommandContext(ctx, "zfs", "load-key", pool)
-		if err != nil {
-			// If the pool's encryption key has already been loaded, don't return an error.
-			if !strings.Contains(err.Error(), "Key load error: Key already loaded for") {
-				return err
-			}
+			slog.WarnContext(ctx, "Unable to load storage pool '"+pool+"', its contents will be unavailable", "err", err)
 		}
 	}
 
@@ -257,6 +244,43 @@ func recoverLocalPool(ctx context.Context) error {
 	_, err = subprocess.RunCommandContext(ctx, "zpool", "export", "local")
 
 	return err
+}
+
+// loadPool imports a ZFS pool and loads its encryption key.
+func loadPool(ctx context.Context, pool string) error {
+	_, err := subprocess.RunCommandContext(ctx, "zpool", "import", pool)
+	imported := err == nil
+
+	if err != nil {
+		// If the pool doesn't exist, log a warning and allow startup to continue.
+		if strings.Contains(err.Error(), "cannot import '"+pool+"': no such pool available") {
+			slog.WarnContext(ctx, "Unable to import storage pool '"+pool+"', its contents will be unavailable")
+
+			return nil
+		}
+
+		// If the pool is already imported, don't return an error.
+		if !strings.Contains(err.Error(), "cannot import '"+pool+"': a pool with that name already exists") {
+			return err
+		}
+	}
+
+	_, err = subprocess.RunCommandContext(ctx, "zfs", "load-key", pool)
+	if err != nil {
+		// If the pool's encryption key has already been loaded, don't return an error.
+		if strings.Contains(err.Error(), "Key load error: Key already loaded for") {
+			return nil
+		}
+
+		// Export the pool again so it can be imported through the API.
+		if imported && pool != "local" {
+			_, _ = subprocess.RunCommandContext(ctx, "zpool", "export", pool)
+		}
+
+		return err
+	}
+
+	return nil
 }
 
 // Helper function to return a list of ZFS pools that have a corresponding known encryption key saved locally.

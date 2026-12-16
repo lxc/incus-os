@@ -6,11 +6,11 @@ import (
 
 // ServiceLVMConfig represents additional configuration for the LVM service.
 type ServiceLVMConfig struct {
-	Enabled         bool `json:"enabled"          yaml:"enabled"`
-	SystemID        int  `json:"system_id"        yaml:"system_id"`
-	IOTimeout       int  `json:"io_timeout"       yaml:"io_timeout"`
-	WatchdogTimeout int  `json:"watchdog_timeout" yaml:"watchdog_timeout"`
-	SkipDiscards    bool `json:"skip_discards"    yaml:"skip_discards"`
+	Enabled         bool `json:"enabled"                    yaml:"enabled"`
+	SystemID        int  `json:"system_id"                  yaml:"system_id"`
+	IOTimeout       int  `json:"io_timeout,omitempty"       yaml:"io_timeout,omitempty"`
+	WatchdogTimeout int  `json:"watchdog_timeout,omitempty" yaml:"watchdog_timeout,omitempty"`
+	SkipDiscards    bool `json:"skip_discards,omitempty"    yaml:"skip_discards,omitempty"`
 }
 
 // ServiceLVM represents the state and configuration of the LVM service.
