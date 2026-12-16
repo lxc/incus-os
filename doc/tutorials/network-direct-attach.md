@@ -81,6 +81,10 @@ gibmat@futurfusion:~$ incus network list
 +----------+--------+---------+----------------+---------------------------+----------------------------+---------+---------+
 ```
 
+```{note}
+The unmanaged bridge is only listed in the `default` project and for users allowed to view the server's resources. A managed network can be created from it either way.
+```
+
 Create a managed network using that network interface:
 
 ```
