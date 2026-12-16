@@ -62,3 +62,24 @@ the cluster.
 ```{note}
 Use `local/incus` as the value for the `source` and `zfs.pool_name` keys on the `local` storage pool.
 ```
+
+The joining server gets the networks and storage pools of the cluster, but
+not the `backups`, `images` and `logs` volumes that the default configuration
+creates on the `local` storage pool. Without them, that data is stored on the
+system drive instead.
+
+To get `server2` configured the same way as `server1`, run:
+
+```
+incus storage volume create my-cluster:local backups --target server2
+incus storage volume create my-cluster:local images --target server2
+incus storage volume create my-cluster:local logs --target server2
+
+incus config set my-cluster: storage.backups_volume=local/backups --target server2
+incus config set my-cluster: storage.images_volume=local/images --target server2
+incus config set my-cluster: storage.logs_volume=local/logs --target server2
+```
+
+```{note}
+`storage.logs_volume` can only be changed while no instance is running on the server.
+```
