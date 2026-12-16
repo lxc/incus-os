@@ -587,3 +587,15 @@ def TestIncusOSAPISystemNetworkComplex(install_image):
                     output = vm.RunCommand("bridge", "vlan", "show", "dev", "_bbackbone", "vid", id)
                     if "_bbackbone" not in output.stdout.decode("utf-8"):
                         raise IncusOSException("VLAN " + id + " not present on bond backbone")
+
+                # Check the host MAC address is pinned to the bridge side of the veth
+                output = vm.RunCommand("bridge", "fdb", "show", "br", "backbone").stdout.decode("utf-8")
+                for id in ["1", "101", "102", "105", "110"]:
+                    pinned = False
+                    for line in output.splitlines():
+                        fields = line.split()
+                        if "dev" in fields and fields[fields.index("dev") + 1].startswith("_i") and "sticky" in fields and "vlan" in fields and fields[fields.index("vlan") + 1] == id:
+                            pinned = True
+
+                    if not pinned:
+                        raise IncusOSException("host MAC address not pinned on VLAN " + id + " of bond backbone")
