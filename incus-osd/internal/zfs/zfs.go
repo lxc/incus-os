@@ -468,33 +468,13 @@ func CreateZpool(ctx context.Context, zpool api.SystemStoragePool, s *state.Stat
 	}
 
 	if zpool.Special != nil && len(zpool.Special.Devices) > 0 {
-		args = append(args, "special")
-
-		switch zpool.Special.Type {
-		case "zfs-raid0":
-			args = append(args, zpool.Special.Devices...)
-		case "zfs-raid1":
-			args = append(args, "mirror")
-			args = append(args, zpool.Special.Devices...)
-		case "zfs-raid10":
-			middleIndex := len(zpool.Special.Devices) / 2
-
-			args = append(args, "mirror")
-			args = append(args, zpool.Special.Devices[:middleIndex]...)
-			args = append(args, "mirror")
-			args = append(args, zpool.Special.Devices[middleIndex:]...)
-		case "zfs-raidz1":
-			args = append(args, "raidz1")
-			args = append(args, zpool.Special.Devices...)
-		case "zfs-raidz2":
-			args = append(args, "raidz2")
-			args = append(args, zpool.Special.Devices...)
-		case "zfs-raidz3":
-			args = append(args, "raidz3")
-			args = append(args, zpool.Special.Devices...)
-		default:
-			return errors.New("unsupported special device type " + zpool.Type)
+		specialArgs, err := vdevLayoutArgs(zpool.Special.Type, zpool.Special.Devices)
+		if err != nil {
+			return err
 		}
+
+		args = append(args, "special")
+		args = append(args, specialArgs...)
 	}
 
 	err = createZpoolHelper(ctx, args, zpool.AllowMixedDevSizes)
@@ -517,6 +497,27 @@ func CreateZpool(ctx context.Context, zpool api.SystemStoragePool, s *state.Stat
 	}
 
 	return nil
+}
+
+// vdevLayoutArgs returns the zpool arguments describing a set of devices using the given layout.
+func vdevLayoutArgs(vdevType string, devices []string) ([]string, error) {
+	switch vdevType {
+	case "zfs-raid0":
+		return devices, nil
+	case "zfs-raid1":
+		return append([]string{"mirror"}, devices...), nil
+	case "zfs-raid10":
+		middleIndex := len(devices) / 2
+
+		args := append([]string{"mirror"}, devices[:middleIndex]...)
+		args = append(args, "mirror")
+
+		return append(args, devices[middleIndex:]...), nil
+	case "zfs-raidz1", "zfs-raidz2", "zfs-raidz3":
+		return append([]string{strings.TrimPrefix(vdevType, "zfs-")}, devices...), nil
+	default:
+		return nil, errors.New("unsupported special device type " + vdevType)
+	}
 }
 
 func createZpoolHelper(ctx context.Context, args []string, allowMixedDevSizes bool) error {
@@ -679,9 +680,15 @@ func UpdateZpool(ctx context.Context, newConfig api.SystemStoragePool) error {
 		return fmt.Errorf("only %d cache devices provided in update, expected at least %d", len(newConfig.Cache), len(currentConfig.Cache))
 	}
 
+	// A pool without a special vdev has no special devices.
+	currentSpecial := []string{}
+	if currentConfig.Special != nil {
+		currentSpecial = currentConfig.Special.Devices
+	}
+
 	if newConfig.Special != nil {
-		if len(newConfig.Special.Devices) < len(currentConfig.Special.Devices) {
-			return fmt.Errorf("only %d special device devices provided in update, expected at least %d", len(newConfig.Special.Devices), len(currentConfig.Special.Devices))
+		if len(newConfig.Special.Devices) < len(currentSpecial) {
+			return fmt.Errorf("only %d special device devices provided in update, expected at least %d", len(newConfig.Special.Devices), len(currentSpecial))
 		}
 	}
 
@@ -731,7 +738,7 @@ func UpdateZpool(ctx context.Context, newConfig api.SystemStoragePool) error {
 		}
 	} else {
 		// Perform a normal update of the zpool's storage device(s).
-		err := updateZpoolHelper(ctx, newConfig.Name, newConfig.Type, currentConfig.Devices, currentConfig.DevicesDegraded, newConfig.Devices)
+		err := updateZpoolHelper(ctx, newConfig.Name, "", newConfig.Type, currentConfig.Devices, currentConfig.DevicesDegraded, newConfig.Devices)
 		if err != nil {
 			return err
 		}
@@ -742,18 +749,18 @@ func UpdateZpool(ctx context.Context, newConfig api.SystemStoragePool) error {
 		logType = "zfs-raid1"
 	}
 
-	err = updateZpoolHelper(ctx, newConfig.Name, logType, currentConfig.Log, currentConfig.LogDegraded, newConfig.Log)
+	err = updateZpoolHelper(ctx, newConfig.Name, "log", logType, currentConfig.Log, currentConfig.LogDegraded, newConfig.Log)
 	if err != nil {
 		return err
 	}
 
-	err = updateZpoolHelper(ctx, newConfig.Name, "zfs-raid0", currentConfig.Cache, currentConfig.CacheDegraded, newConfig.Cache)
+	err = updateZpoolHelper(ctx, newConfig.Name, "cache", "zfs-raid0", currentConfig.Cache, currentConfig.CacheDegraded, newConfig.Cache)
 	if err != nil {
 		return err
 	}
 
 	if newConfig.Special != nil {
-		err := updateZpoolHelper(ctx, newConfig.Name, newConfig.Special.Type, currentConfig.Special.Devices, currentConfig.SpecialDegraded, newConfig.Special.Devices)
+		err := updateZpoolHelper(ctx, newConfig.Name, "special", newConfig.Special.Type, currentSpecial, currentConfig.SpecialDegraded, newConfig.Special.Devices)
 		if err != nil {
 			return err
 		}
@@ -884,7 +891,8 @@ func partitionLocalPoolDevice(ctx context.Context, device string) (string, error
 	return "", errors.New("timed out waiting for new partition '" + partitionName + "' to appear")
 }
 
-func updateZpoolHelper(ctx context.Context, zpoolName string, zpoolType string, currentDevices []string, degradedDevices []string, newDevices []string) error {
+// updateZpoolHelper applies device changes to the data vdevs, or to the log, cache or special ones when a class is set.
+func updateZpoolHelper(ctx context.Context, zpoolName string, class string, zpoolType string, currentDevices []string, degradedDevices []string, newDevices []string) error { //nolint:revive
 	// Degraded devices aren't part of the device list, so a user replacing one ends up adding
 	// an extra device to the configuration. Rather than expanding a degraded pool, use that
 	// extra device to replace the degraded one, whether it was physically removed or not.
@@ -965,6 +973,10 @@ func updateZpoolHelper(ctx context.Context, zpoolName string, zpoolType string, 
 		return nil
 	}
 
+	if class != "" {
+		return addZpoolClassDevices(ctx, zpoolName, class, zpoolType, currentDevices, devicesToAdd)
+	}
+
 	if zpoolType == "zfs-raid0" { //nolint:nestif
 		args := []string{"add", zpoolName}
 
@@ -1037,6 +1049,57 @@ func updateZpoolHelper(ctx context.Context, zpoolName string, zpoolType string, 
 			if err != nil {
 				return err
 			}
+		}
+	}
+
+	return nil
+}
+
+// addZpoolClassDevices adds log, cache or special devices to an existing zpool.
+func addZpoolClassDevices(ctx context.Context, zpoolName string, class string, vdevType string, currentDevices []string, devicesToAdd []string) error {
+	actualDevs := make([]string, 0, len(devicesToAdd))
+
+	for _, dev := range devicesToAdd {
+		actualDev, err := storage.DeviceToID(ctx, dev, false)
+		if err != nil {
+			return err
+		}
+
+		actualDevs = append(actualDevs, actualDev)
+	}
+
+	// Cache devices are never redundant and a first set of devices uses the same layout as on creation.
+	if class == "cache" || len(currentDevices) == 0 || vdevType == "zfs-raid0" {
+		if class == "cache" {
+			vdevType = "zfs-raid0"
+		}
+
+		layoutArgs, err := vdevLayoutArgs(vdevType, actualDevs)
+		if err != nil {
+			return err
+		}
+
+		args := append([]string{"add", zpoolName, class}, layoutArgs...)
+
+		_, err = subprocess.RunCommandContext(ctx, "zpool", args...)
+
+		return err
+	}
+
+	// Only a mirror can be expanded.
+	if vdevType != "zfs-raid1" {
+		return errors.New("expanding " + class + " devices using " + vdevType + " isn't supported")
+	}
+
+	existingDev, err := storage.DeviceToID(ctx, currentDevices[0], false)
+	if err != nil {
+		return err
+	}
+
+	for _, actualDev := range actualDevs {
+		_, err = subprocess.RunCommandContext(ctx, "zpool", "attach", zpoolName, existingDev, actualDev)
+		if err != nil {
+			return err
 		}
 	}
 
