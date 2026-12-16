@@ -318,7 +318,7 @@ func CreateZpool(ctx context.Context, zpool api.SystemStoragePool, s *state.Stat
 	// Check if an encryption key already exists.
 	_, err := os.Stat(keyfilePath)
 	if err == nil {
-		return errors.New("encryption key for '" + zpool.Name + "' already exists")
+		return errors.New("encryption key for '" + zpool.Name + "' already exists, delete that pool first")
 	}
 
 	// Verify we are given a supported type.
