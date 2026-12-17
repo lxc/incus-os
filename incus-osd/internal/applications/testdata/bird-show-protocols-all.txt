@@ -1,0 +1,166 @@
+BIRD 2.20.0 ready.
+Access restricted
+Name       Proto      Table      State  Since         Info
+device1    Device     ---        up     23:26:14.585  
+
+direct1    Direct     ---        up     23:26:14.585  
+  Channel ipv4
+    State:          UP
+    Table:          master4
+    Preference:     240
+    Input filter:   ACCEPT
+    Output filter:  REJECT
+    Routes:         1 imported, 0 exported, 1 preferred
+    Route change stats:     received   rejected   filtered    ignored   accepted
+      Import updates:              1          0          0          0          1
+      Import withdraws:            0          0        ---          0          0
+      Export updates:              0          0          0        ---          0
+      Export withdraws:            0        ---        ---        ---          0
+  Channel ipv6
+    State:          UP
+    Table:          master6
+    Preference:     240
+    Input filter:   ACCEPT
+    Output filter:  REJECT
+    Routes:         1 imported, 0 exported, 1 preferred
+    Route change stats:     received   rejected   filtered    ignored   accepted
+      Import updates:              1          0          0          0          1
+      Import withdraws:            0          0        ---          0          0
+      Export updates:              0          0          0        ---          0
+      Export withdraws:            0        ---        ---        ---          0
+
+p_vm4      Pipe       ---        up     23:26:14.585  vmhosts4 <=> master4
+  Channel main
+    Table:          vmhosts4
+    Peer table:     master4
+    Import state:   up
+    Export state:   up
+    Import filter:  REJECT
+    Export filter:  ACCEPT
+  Routes:         0 imported, 0 exported
+  Route change stats:     received   rejected   filtered    ignored   accepted
+    Import updates:              8          0          8          0          0
+    Import withdraws:            0          0        ---          0          0
+    Export updates:              0          0          0          0          0
+    Export withdraws:            0          0        ---          0          0
+
+leaf1      BGP        ---        start  23:26:14.585  Passive       
+  BGP state:          Passive
+    Neighbor range:   fe80::/10
+    Neighbor AS:      0
+    Local AS:         4200000101
+  Channel ipv4
+    State:          DOWN
+    Table:          master4
+    Preference:     100
+    Input filter:   fabric_in4
+    Output filter:  fabric_out4
+  Channel ipv6
+    State:          DOWN
+    Table:          master6
+    Preference:     100
+    Input filter:   fabric_in6
+    Output filter:  fabric_out6
+
+rs1_v4     BGP        ---        up     23:27:31.923  Established   
+  BGP state:          Established
+    Neighbor address: 100.64.255.1
+    Neighbor AS:      65200
+    Local AS:         4200000101
+    Neighbor ID:      100.64.255.1
+    Local capabilities
+      Multiprotocol
+        AF announced: ipv4
+      Route refresh
+      Graceful restart
+      4-octet AS numbers
+      Enhanced refresh
+      Long-lived graceful restart
+    Neighbor capabilities
+      Multiprotocol
+        AF announced: ipv4
+      Route refresh
+      Graceful restart
+      4-octet AS numbers
+      Enhanced refresh
+      Long-lived graceful restart
+    Session:          external multihop AS4
+    Source address:   10.255.0.11
+    Hold timer:       219.147/240
+    Keepalive timer:  55.135/80
+    Send hold timer:  350.171/480
+  Channel ipv4
+    State:          UP
+    Table:          rs4
+    Preference:     100
+    Input filter:   cust_in4
+    Output filter:  REJECT
+    Routes:         1 imported, 0 exported, 1 preferred
+    Route change stats:     received   rejected   filtered    ignored   accepted
+      Import updates:              1          0          0          0          1
+      Import withdraws:            0          0        ---          0          0
+      Export updates:              2          1          1        ---          0
+      Export withdraws:            0        ---        ---        ---          0
+    BGP Next hop:   10.255.0.11
+    IGP IPv4 table: vmhosts4
+
+leaf1_1    BGP        ---        up     23:27:27.203  Established   
+  BGP state:          Established
+    Neighbor address: fe80::1266:6aff:fef0:63fc%_vuplink0
+    Neighbor AS:      65001
+    Local AS:         4200000101
+    Neighbor ID:      10.255.255.1
+    Local capabilities
+      Multiprotocol
+        AF announced: ipv4 ipv6
+      Route refresh
+      Extended next hop
+        IPv6 nexthop: ipv4
+      Graceful restart
+      4-octet AS numbers
+      Enhanced refresh
+      Long-lived graceful restart
+    Neighbor capabilities
+      Multiprotocol
+        AF announced: ipv4 ipv6
+      Route refresh
+      Extended next hop
+        IPv6 nexthop: ipv4
+      Graceful restart
+      4-octet AS numbers
+      ADD-PATH
+        RX: ipv4 ipv6
+        TX:
+      Enhanced refresh
+    Session:          external AS4
+    Source address:   fe80::1266:6aff:feb1:101
+    Hold timer:       8.091/9
+    Keepalive timer:  0.765/3
+    Send hold timer:  12.633/18
+  Channel ipv4
+    State:          UP
+    Table:          master4
+    Preference:     100
+    Input filter:   fabric_in4
+    Output filter:  fabric_out4
+    Routes:         3 imported, 1 exported, 3 preferred
+    Route change stats:     received   rejected   filtered    ignored   accepted
+      Import updates:              6          0          3          0          3
+      Import withdraws:            0          0        ---          0          0
+      Export updates:              5          3          1        ---          1
+      Export withdraws:            0        ---        ---        ---          0
+    BGP Next hop:   :: fe80::1266:6aff:feb1:101
+  Channel ipv6
+    State:          UP
+    Table:          master6
+    Preference:     100
+    Input filter:   fabric_in6
+    Output filter:  fabric_out6
+    Routes:         3 imported, 1 exported, 3 preferred
+    Route change stats:     received   rejected   filtered    ignored   accepted
+      Import updates:              6          0          3          0          3
+      Import withdraws:            0          0        ---          0          0
+      Export updates:              5          3          1        ---          1
+      Export withdraws:            0        ---        ---        ---          0
+    BGP Next hop:   :: fe80::1266:6aff:feb1:101
+
