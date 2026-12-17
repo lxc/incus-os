@@ -141,6 +141,7 @@ Ryzen
 SAS
 Scaleway
 SFP
+SHA
 SLAAC
 SMART
 SMBIOS
