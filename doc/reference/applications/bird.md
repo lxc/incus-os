@@ -52,3 +52,17 @@ Read-only `birdc` commands can be run through the application's debug endpoint, 
 | `show route export <protocol>`              | Routes sent to a peer                       |
 
 Use the application configuration API to change the configuration, which triggers `birdc configure`.
+
+## Metrics
+
+The state of the BIRD protocols is included in the IncusOS [metrics](../metrics.md):
+
+| Metric                             | Labels                                | Description                                          |
+| ---------------------------------- | ------------------------------------- | ---------------------------------------------------- |
+| `incusos_bird_protocol_up`         | `name`, `proto`                       | 1 if the protocol is up.                             |
+| `incusos_bird_bgp_established`     | `name`                                | 1 if the BGP session is established.                 |
+| `incusos_bird_channel_up`          | `name`, `proto`, `channel`            | 1 if the channel is up (not reported for pipes).     |
+| `incusos_bird_channel_routes`      | `name`, `proto`, `channel`, `type`    | Imported, exported and preferred route counts.       |
+
+Passive BGP templates that only accept dynamic sessions (`neighbor range`) stay in the `start` state,
+so exclude them when alerting on `incusos_bird_protocol_up`.
