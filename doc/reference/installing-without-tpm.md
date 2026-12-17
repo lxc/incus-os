@@ -23,7 +23,8 @@ Any IncusOS system that has ever booted with a software-backed TPM will permanen
 ## Systems with a TPM
 
 A software TPM is only ever configured when no TPM device is detected. If a TPM device is present but fails its self test, IncusOS reports an error and refuses to start rather than falling back to a software TPM.
-To use a software TPM on such a system, the defective TPM must first be disabled, usually through the firmware settings, or physically unplugged in the case of a discrete module which cannot be disabled.
+The same applies to a TPM 1.2 device or to a TPM 2.0 device without an active SHA-256 PCR bank, as found on some older systems whose firmware only measures into the SHA-1 bank.
+To use a software TPM on such a system, the defective or unsupported TPM must first be disabled, usually through the firmware settings, or physically unplugged in the case of a discrete module which cannot be disabled.
 
 ## Install seed
 

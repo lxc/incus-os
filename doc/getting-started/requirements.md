@@ -9,6 +9,7 @@ Minimum system requirements:
    - For `x86_64`, the CPU must support `x86_64_v3`
 - Support for UEFI with Secure Boot
 - {abbr}`TPM (Trusted Platform Module)` 2.0 security module
+   - The SHA-256 PCR bank must be active, firmware only measuring into SHA-1 is not supported
 - At least 4GiB of RAM (for system use only)
 - At least 50GiB of storage
 - At least one wired network port
