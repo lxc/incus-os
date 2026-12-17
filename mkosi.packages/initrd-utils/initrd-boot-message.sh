@@ -66,6 +66,15 @@ if [ -e /sys/class/tpm/tpm0/tpm_version_major ]; then
         sleep 3600
         exit 1
     fi
+
+    # The kernel only exposes the PCR banks that the firmware has allocated.
+    if [ ! -d /sys/class/tpm/tpm0/pcr-sha256 ]; then
+        for TTY in $TTYS; do
+            echo "\033[31mDetected a TPM without an active SHA-256 PCR bank; $NAME requires SHA-256 measurements. Please enable the SHA-256 PCR bank or disable the TPM in the system's firmware and configure $NAME to use swtpm.\033[0m" > "$TTY" || true
+        done
+        sleep 3600
+        exit 1
+    fi
 else
     for TTY in $TTYS; do
         echo "\033[0;33mNo TPM detected. $NAME will attempt to fall back to a less-secure swtpm implementation.\033[0m" > "$TTY" || true
