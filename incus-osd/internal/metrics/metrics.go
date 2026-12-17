@@ -1,6 +1,9 @@
 package metrics
 
 import (
+	"context"
+	"errors"
+	"log/slog"
 	"net/http"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -111,6 +114,50 @@ func (c *osCollector) Collect(ch chan<- prometheus.Metric) {
 	}
 }
 
+// applicationsCollector holds the metrics the applications provide for one scrape.
+// It is unchecked, as the metrics depend on the installed applications.
+type applicationsCollector struct {
+	metrics []prometheus.Metric
+}
+
+// Describe implements prometheus.Collector.
+func (*applicationsCollector) Describe(_ chan<- *prometheus.Desc) {}
+
+// Collect implements prometheus.Collector.
+func (c *applicationsCollector) Collect(ch chan<- prometheus.Metric) {
+	for _, m := range c.metrics {
+		ch <- m
+	}
+}
+
+// applicationMetrics gets the metrics of the applications that provide their own.
+func applicationMetrics(ctx context.Context, apps []applications.Application) []prometheus.Metric {
+	out := []prometheus.Metric{}
+
+	for _, app := range apps {
+		provider, ok := app.(applications.MetricsProvider)
+		if !ok {
+			continue
+		}
+
+		appMetrics, err := provider.Metrics(ctx)
+		if err != nil {
+			// The client went away, so skip the other applications without a warning.
+			if errors.Is(ctx.Err(), context.Canceled) {
+				return out
+			}
+
+			slog.WarnContext(ctx, "Failed to get metrics for application "+app.Name()+": "+err.Error())
+
+			continue
+		}
+
+		out = append(out, appMetrics...)
+	}
+
+	return out
+}
+
 // handler serves the Go runtime, process and IncusOS metrics.
 type handler struct {
 	runtime *prometheus.Registry
@@ -149,14 +196,16 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		collector.applications = append(collector.applications, application{name: app.Name(), version: app.Version()})
 	}
 
-	// The IncusOS metrics already have the prefix, so they go in a registry of their own.
+	// The IncusOS and application metrics already have the prefix, so they go in a registry of their own.
 	osRegistry := prometheus.NewRegistry()
 
-	err = osRegistry.Register(collector)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+	for _, c := range []prometheus.Collector{collector, &applicationsCollector{metrics: applicationMetrics(r.Context(), apps)}} {
+		err = osRegistry.Register(c)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
 
-		return
+			return
+		}
 	}
 
 	promhttp.HandlerFor(prometheus.Gatherers{h.runtime, osRegistry}, promhttp.HandlerOpts{
