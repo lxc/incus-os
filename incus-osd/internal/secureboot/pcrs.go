@@ -217,6 +217,12 @@ func pcrBindingArgument(pcr4 []byte, pcr7 []byte, pcr12 []byte) string {
 func ReadPCR(index string) ([]byte, error) {
 	pcrFile, err := os.Open("/sys/class/tpm/tpm0/pcr-sha256/" + index)
 	if err != nil {
+		// A missing directory means the SHA256 bank is disabled, usually a firmware setting.
+		_, statErr := os.Stat("/sys/class/tpm/tpm0/pcr-sha256")
+		if errors.Is(statErr, os.ErrNotExist) {
+			return nil, errors.New("the TPM doesn't have its SHA256 PCR bank enabled")
+		}
+
 		return nil, err
 	}
 	defer pcrFile.Close()

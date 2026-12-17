@@ -105,7 +105,7 @@ endif
 	cp incus-osd/certs/files/secureboot-DB-*.crt mkosi.images/base/mkosi.extra/usr/lib/verity.d/
 
 .PHONY: build
-build: inject-system-certs incus-osd flasher-tool generate-licenses generate-manifests image-publisher initrd-deb-package microcode-metapackage-deb-package
+build: inject-system-certs doc incus-osd flasher-tool generate-licenses generate-manifests image-publisher initrd-deb-package microcode-metapackage-deb-package
 	cd app-build/ && ./build-applications.py
 
 	sudo rm -Rf mkosi.output/base* mkosi.output/debug* mkosi.output/incus*

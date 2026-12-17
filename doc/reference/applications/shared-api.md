@@ -67,6 +67,8 @@ If no version is specified, IncusOS will attempt to rollback the application to 
 
 Changing application versions are limited to those that are available locally on disk.
 
+The next update check will bring the application back to the latest version. To stay on the selected version, [pin](#pinning-current-versions) the application first.
+
 If IncusOS is booted into the backup image, it will automatically attempt to re-synchronize application versions to match the older version of IncusOS. Upon rebooting to the non-backup image, application versions will be updated to the latest available versions locally on disk.
 
 ## Pinning current versions

@@ -178,6 +178,11 @@ Delete the storage pool `mypool` by running
 incus admin os system storage delete-pool -d '{"name":"mypool"}'
 ```
 
+A storage pool which was removed in any other way, for example by wiping or
+detaching its drives, leaves its encryption key behind. Run the same command
+once the pool is gone to remove that key, which is required before its name
+can be used for a new pool.
+
 ## Scrubbing a storage pool
 
 Start a scrub for the storage pool `mypool` by running

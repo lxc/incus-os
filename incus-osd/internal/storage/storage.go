@@ -470,6 +470,12 @@ func DeviceToID(ctx context.Context, device string, physical bool) (string, erro
 		return "", err
 	}
 
+	// Resolve the device so links shared with another device can be told apart.
+	resolvedDevice, err := filepath.EvalSymlinks(device)
+	if err != nil {
+		return "", err
+	}
+
 	// Sort the list of returned symlinks so we consistently return the same symlink.
 	candidates := strings.Split(output, " ")
 	slices.Sort(candidates)
@@ -490,6 +496,11 @@ func DeviceToID(ctx context.Context, device string, physical bool) (string, erro
 		}
 
 		if physical && strings.HasPrefix(target, "/dev/dm-") {
+			continue
+		}
+
+		// Skip links claimed by another drive, as happens with USB bridges reporting identical serials.
+		if target != resolvedDevice && !strings.HasPrefix(target, "/dev/dm-") {
 			continue
 		}
 

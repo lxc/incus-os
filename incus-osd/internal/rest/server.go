@@ -54,6 +54,8 @@ func (s *Server) Serve() error {
 	router := http.NewServeMux()
 
 	router.HandleFunc("/", s.apiRoot)
+	router.HandleFunc("/documentation", s.apiDocumentation)
+	router.HandleFunc("/documentation/", s.apiDocumentation)
 	router.HandleFunc("/internal/auth/:generate-registration", s.apiInternalRegistration)
 	router.HandleFunc("/internal/auth/:generate-token", s.apiInternalToken)
 	router.HandleFunc("/internal/secureboot", s.apiInternalSecureBoot)

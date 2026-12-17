@@ -417,6 +417,38 @@ def TestIncusOSAPISystemStoragePoolLogDevices(install_image):
                     if poolState["pools"]["mypool"]["logs"]["mirror-1"]["vdev_type"] != "mirror":
                         raise IncusOSException("log device mirror-1 'mypool' pool isn't a mirror")
 
+                    # Delete the pool
+                    result = vm.APIRequest("/1.0/system/storage/:delete-pool", method="POST", body="""{"name":"mypool"}""")
+                    if result["status_code"] != 200:
+                        raise IncusOSException("unexpected status code %d: %s" % (result["error_code"], result["error"]))
+
+                    # Create a simple pool, then add a log and a cache device to it.
+                    result = vm.APIRequest("/1.0/system/storage", method="PUT", body="""{"config":{"scrub_schedule": "0 4 * * 0", "trim_schedule": "0 4 * * 6", "pools":[{"name":"mypool","type":"zfs-raid0","devices":["/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_incus_disk1"]}]}}""")
+                    if result["status_code"] != 200:
+                        raise IncusOSException("unexpected status code %d: %s" % (result["error_code"], result["error"]))
+
+                    result = vm.APIRequest("/1.0/system/storage", method="PUT", body="""{"config":{"scrub_schedule": "0 4 * * 0", "trim_schedule": "0 4 * * 6", "pools":[{"name":"mypool","type":"zfs-raid0","devices":["/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_incus_disk1"],"log":["/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_incus_disk2"],"cache":["/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_incus_disk3"]}]}}""")
+                    if result["status_code"] != 200:
+                        raise IncusOSException("unexpected status code %d: %s" % (result["error_code"], result["error"]))
+
+                    # Get the current storage state.
+                    result = vm.APIRequest("/1.0/system/storage")
+                    if result["status_code"] != 200:
+                        raise IncusOSException("unexpected status code %d: %s" % (result["error_code"], result["error"]))
+
+                    poolState = result["metadata"]["config"]["pools"][0]
+                    if poolState["name"] != "mypool":
+                        poolState = result["metadata"]["config"]["pools"][1]
+
+                    if poolState["devices"] != ["/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_incus_disk1"]:
+                        raise IncusOSException("expected exactly one device for 'mypool' pool")
+
+                    if poolState["log"] != ["/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_incus_disk2"]:
+                        raise IncusOSException("expected scsi-0QEMU_QEMU_HARDDISK_incus_disk2 as the log device for 'mypool' pool")
+
+                    if poolState["cache"] != ["/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_incus_disk3"]:
+                        raise IncusOSException("expected scsi-0QEMU_QEMU_HARDDISK_incus_disk3 as the cache device for 'mypool' pool")
+
 def TestIncusOSAPISystemStoragePoolDeleteReplaceDevices(install_image):
     test_name = "incusos-api-system-storage-pool-delrep-devs"
     test_seed = {
