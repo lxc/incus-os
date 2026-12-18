@@ -105,6 +105,14 @@ def TestIncusOSAPISystemStorageLUKSRawDevice(install_image):
             if "encrypted" in driveState or "encrypted_id" in driveState:
                 raise IncusOSException("unexpectedly reported that drive is already encrypted")
 
+            # Wipe a drive holding a leftover LVM thin pool.
+            vm.RunCommand("vgcreate", "leftover", "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_incus_disk1")
+            vm.RunCommand("lvcreate", "-L", "1G", "-T", "leftover/thinpool")
+
+            result = vm.APIRequest("/1.0/system/storage/:wipe-drive", method="POST", body="""{"id":"/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_incus_disk1"}""")
+            if result["status_code"] != 200:
+                raise IncusOSException("unexpected status code %d: %s" % (result["error_code"], result["error"]))
+
             # Get the current security state.
             result = vm.APIRequest("/1.0/system/security")
             if result["status_code"] != 200:
