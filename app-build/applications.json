@@ -160,7 +160,7 @@
         ]
     },
     "migration-manager": {
-        "version": "v0.8.4",
+        "version": "v0.8.5",
         "repo": "https://github.com/FuturFusion/migration-manager.git",
         "build_targets": [
             [
@@ -199,7 +199,7 @@
         ]
     },
     "netbird": {
-        "version": "v0.85.1",
+        "version": "v0.85.2",
         "repo": "https://github.com/netbirdio/netbird.git",
         "build_targets": [
             [
@@ -257,7 +257,7 @@
         ]
     },
     "opentofu": {
-        "version": "v1.13.11",
+        "version": "v1.13.12",
         "repo": "https://github.com/opentofu/opentofu.git",
         "build_targets": [
             [
@@ -307,7 +307,7 @@
         ]
     },
     "tailscale": {
-        "version": "v1.106.5",
+        "version": "v1.106.7",
         "repo": "https://github.com/tailscale/tailscale.git",
         "github_release": true,
         "build_targets": [
