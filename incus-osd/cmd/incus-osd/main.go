@@ -1055,6 +1055,8 @@ func setupLocalStorage(ctx context.Context, s *state.State) error {
 		return err
 	}
 
+	storage.ActivateSwapDevices(ctx)
+
 	err = zfs.LoadPools(ctx, s)
 	if err != nil {
 		return err

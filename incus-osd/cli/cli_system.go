@@ -312,7 +312,27 @@ func (c *cmdAdminOSSystem) command() *cobra.Command {
 					endpoint:    "system/storage",
 				}
 
-				return []*cobra.Command{cleanupRootCmd.command(), createVolumeCmd.command(), deletePoolCmd.command(), deleteVolumeCmd.command(), encryptDriveCmd.command(), importEncryptedDriveCmd.command(), importPoolCmd.command(), wipeDriveCmd.command(), scrubPoolCmd.command(), trimPoolCmd.command(), rescanSCSICmd.command()}
+				// Add a swap device.
+				addSwapCmd := cmdGenericRun{
+					os:          c.os,
+					action:      "add-swap-device",
+					description: "Add encrypted swap device",
+					endpoint:    "system/storage",
+					hasData:     true,
+					confirm:     "wipe and use drive for swap",
+				}
+
+				// Remove a swap device.
+				removeSwapCmd := cmdGenericRun{
+					os:          c.os,
+					action:      "remove-swap-device",
+					description: "Remove encrypted swap device",
+					endpoint:    "system/storage",
+					hasData:     true,
+					confirm:     "remove and wipe existing swap device",
+				}
+
+				return []*cobra.Command{cleanupRootCmd.command(), createVolumeCmd.command(), deletePoolCmd.command(), deleteVolumeCmd.command(), encryptDriveCmd.command(), importEncryptedDriveCmd.command(), importPoolCmd.command(), wipeDriveCmd.command(), scrubPoolCmd.command(), trimPoolCmd.command(), rescanSCSICmd.command(), addSwapCmd.command(), removeSwapCmd.command()}
 			},
 		},
 		{

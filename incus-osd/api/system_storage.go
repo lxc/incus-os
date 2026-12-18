@@ -175,6 +175,7 @@ type SystemStorageDrive struct {
 	MemberPool      string                   `json:"member_pool,omitempty"  yaml:"member_pool,omitempty"`
 	Encrypted       bool                     `json:"encrypted,omitempty"    yaml:"encrypted,omitempty"`
 	EncryptedID     string                   `json:"encrypted_id,omitempty" yaml:"encrypted_id,omitempty"`
+	IsSwap          bool                     `json:"is_swap,omitempty"      yaml:"is_swap,omitempty"`
 }
 
 // SystemStorageDriveQueue defines a struct that holds the request queue settings of a specific drive.
