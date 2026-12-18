@@ -176,6 +176,33 @@ type smartOutput struct {
 			} `json:"raw"`
 		} `json:"table"`
 	} `json:"ata_smart_attributes"`
+	ATADeviceStatistics struct {
+		Pages []struct {
+			Number int `json:"number"`
+			Table  []struct {
+				Offset int  `json:"offset"`
+				Value  *int `json:"value"`
+			} `json:"table"`
+		} `json:"pages"`
+	} `json:"ata_device_statistics"`
+}
+
+// ataEnduranceUsed returns the percentage used endurance indicator from the ATA device statistics.
+func (s *smartOutput) ataEnduranceUsed() (int, bool) {
+	for _, page := range s.ATADeviceStatistics.Pages {
+		// The indicator lives at offset 8 of the solid state device statistics page.
+		if page.Number != 7 {
+			continue
+		}
+
+		for _, entry := range page.Table {
+			if entry.Offset == 8 && entry.Value != nil {
+				return *entry.Value, true
+			}
+		}
+	}
+
+	return 0, false
 }
 
 // status returns the SMART information of the drive, or nil if not supported.
@@ -264,6 +291,14 @@ func (s *smartOutput) status() *api.SystemStorageDriveSMART {
 		if ataAttributes[name] > 0 {
 			smartStatus.UnsafeShutdowns = ataAttributes[name]
 		}
+	}
+
+	// Prefer the standardized endurance indicator, as wear attributes vary by vendor.
+	enduranceUsed, ok := s.ataEnduranceUsed()
+	if ok {
+		smartStatus.PercentageUsed = enduranceUsed
+
+		return smartStatus
 	}
 
 	// The normalized value of the wear attributes is the percentage of life left.
@@ -865,7 +900,7 @@ func GetStorageInfo(ctx context.Context) (api.SystemStorageState, []api.SystemSt
 		// Ignore error here, since smartctl returns non-zero if the device doesn't support SMART, such as a QEMU virtual drive.
 		smart := smartOutput{}
 
-		output, _ := subprocess.RunCommandContext(ctx, "smartctl", "-aj", drive.KName)
+		output, _ := subprocess.RunCommandContext(ctx, "smartctl", "-aj", "-l", "devstat", drive.KName)
 		if output != "" {
 			err = json.Unmarshal([]byte(output), &smart)
 			if err != nil {
