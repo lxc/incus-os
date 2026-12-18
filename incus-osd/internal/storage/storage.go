@@ -905,6 +905,13 @@ func GetStorageInfo(ctx context.Context) (api.SystemStorageState, []api.SystemSt
 		if strings.HasPrefix(drive.WWN, "0x") {
 			wwn = drive.WWN
 			wwnID = "/dev/disk/by-id/wwn-" + drive.WWN
+
+			// Ignore WWNs claimed by another drive, as happens with enclosures reporting placeholder values.
+			target, err := filepath.EvalSymlinks(wwnID)
+			if err == nil && target != drive.KName && !strings.HasPrefix(target, "/dev/dm-") {
+				wwn = ""
+				wwnID = ""
+			}
 		} else if drive.WWN != "" && strings.HasPrefix(filepath.Base(drive.KName), "nvme") {
 			// NVME devices expose their unique identifier (eui, uuid or nvme) through a by-id symlink.
 			path := "/dev/disk/by-id/nvme-" + drive.WWN
