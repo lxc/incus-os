@@ -85,10 +85,10 @@ func (v networkFileVariables) LinkLocalOnly() bool {
 }
 
 // LinkLocalAddressing returns the systemd-networkd LinkLocalAddressing value for the network.
-// Any other address keeps the IPv6 link-local address, as before.
+// Any other address keeps the IPv6 link-local address, except on WireGuard where it must be requested.
 func (v networkFileVariables) LinkLocalAddressing() string {
 	ipv4 := slices.Contains(v.Addresses, "link-local4")
-	ipv6 := slices.Contains(v.Addresses, "link-local6") || hasRoutableAddress(v.Addresses)
+	ipv6 := slices.Contains(v.Addresses, "link-local6") || (hasRoutableAddress(v.Addresses) && v.Type != "wireguard")
 
 	switch {
 	case ipv4 && ipv6:

@@ -31,9 +31,13 @@ disable systemd-journal-gatewayd.service
 disable systemd-journal-gatewayd.socket
 disable systemd-journal-remote.service
 disable systemd-journal-remote.socket
+disable systemd-efivars-clear.service
 disable systemd-journal-upload.service
 disable systemd-netlogd.service
+disable systemd-ptybrokerd.service
+disable systemd-ptybrokerd.socket
 disable systemd-report.socket
+disable systemd-report-geoip.socket
 disable systemd-report-sign-plain.socket
 disable systemd-report-sign-tpm2.socket
 disable systemd-report-sign-tsm.socket

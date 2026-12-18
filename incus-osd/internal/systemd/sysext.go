@@ -90,12 +90,16 @@ func VerifyExtension(ctx context.Context, extensionFile string) error {
 	return verifySignature(metadata.Signature, metadata.RootHash, trustedCert)
 }
 
+// extensionImagePolicy only allows signed verity partitions in sysext images.
+const extensionImagePolicy = "root=signed+absent:usr=signed+absent"
+
 // RefreshExtensions refreshes the installed sysext images.
 func RefreshExtensions(ctx context.Context) error {
-	_, err := subprocess.RunCommandContext(ctx, "systemd-sysext", "refresh")
+	// Require a valid signature, systemd 263 otherwise falls back to plain verity.
+	_, err := subprocess.RunCommandContext(ctx, "systemd-sysext", "refresh", "--image-policy="+extensionImagePolicy)
 	if err != nil {
 		// Check if we encountered a corrupt sysext image.
-		corruptSysextRegex := regexp.MustCompile(`Failed to read metadata for image (.+): Package not installed`)
+		corruptSysextRegex := regexp.MustCompile(`Failed to read metadata for image (.+): (?:Package not installed|No medium found)`)
 		match := corruptSysextRegex.FindStringSubmatch(err.Error())
 
 		if len(match) != 2 {
