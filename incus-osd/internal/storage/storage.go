@@ -1316,6 +1316,9 @@ func WipeDrive(ctx context.Context, drive string, secure bool) error {
 				}
 			}
 
+			// Deactivate unused LVM volume groups left behind on the drive.
+			deactivateDriveVolumeGroups(ctx, drive)
+
 			// Refuse to wipe a drive that still has devices stacked on it, such as an active LVM volume group.
 			holders, err := driveHolders(drive)
 			if err != nil {
@@ -1332,6 +1335,30 @@ func WipeDrive(ctx context.Context, drive string, secure bool) error {
 	}
 
 	return errors.New("drive '" + drive + "' doesn't exist")
+}
+
+// deactivateDriveVolumeGroups deactivates the LVM volume groups backed by the given drive, volumes still in use are left alone.
+func deactivateDriveVolumeGroups(ctx context.Context, drive string) {
+	target, err := filepath.EvalSymlinks(drive)
+	if err != nil {
+		return
+	}
+
+	output, err := subprocess.RunCommandContext(ctx, "pvs", "--noheadings", "--separator", ":", "-o", "pv_name,vg_name")
+	if err != nil {
+		return
+	}
+
+	partitionRegex := regexp.MustCompile("^" + regexp.QuoteMeta(target) + "p?[0-9]*$")
+
+	for line := range strings.SplitSeq(output, "\n") {
+		pvName, vgName, ok := strings.Cut(strings.TrimSpace(line), ":")
+		if !ok || vgName == "" || !partitionRegex.MatchString(pvName) {
+			continue
+		}
+
+		_, _ = subprocess.RunCommandContext(ctx, "vgchange", "-an", vgName)
+	}
 }
 
 // driveHolders returns the names of the devices stacked on top of the given drive or its partitions.
