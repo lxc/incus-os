@@ -74,6 +74,11 @@ The Incus application supports the following actions to deploy and manage a Ceph
 * `ceph-remove-drive`: Removes a drive from the Ceph cluster.
 * `ceph-refresh-images`: Updates the deployed version of Ceph.
 
+It similarly supports the following actions to deploy and manage an OVN control plane. See the [OVN cluster tutorial](../../tutorials/network-create-ovn-cluster.md) for their parameters:
+
+* `ovn-initialize`: Creates the OVN control plane.
+* `ovn-refresh-images`: Updates the deployed version of OVN.
+
 You can run actions using:
 
 ```

@@ -58,10 +58,6 @@ When the major version changes, IncusOS additionally:
 * Disables standby-replay and stops the standby metadata servers of any CephFS file system for the duration of the refresh. File systems with more than one active metadata server must first be reduced to `max_mds 1`.
 * Sets `require-osd-release` to the new release once all daemons are running it.
 
-```{note}
-IncusOS will not automatically remove old, unused Ceph OCI images; this must be done manually.
-```
-
 ### Configuration parameters
 
 * `oci_tag`: If specified, update the Ceph containers to use the specific OCI image tag; otherwise, refresh the currently used OCI image and update the Ceph containers if a newer version is available.

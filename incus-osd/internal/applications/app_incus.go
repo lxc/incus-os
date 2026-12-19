@@ -21,6 +21,7 @@ import (
 	"github.com/lxc/incus-os/incus-osd/api"
 	apiseed "github.com/lxc/incus-os/incus-osd/api/seed"
 	"github.com/lxc/incus-os/incus-osd/internal/ceph"
+	"github.com/lxc/incus-os/incus-osd/internal/ovn"
 	"github.com/lxc/incus-os/incus-osd/internal/rest/response"
 	"github.com/lxc/incus-os/incus-osd/internal/seed"
 	"github.com/lxc/incus-os/incus-osd/internal/storage"
@@ -58,6 +59,10 @@ func (a *incus) Action(ctx context.Context, data api.ApplicationAction) error {
 		return ceph.RefreshCephOCIImages(ctx, data.Config)
 	case "ceph-remove-drive":
 		return ceph.RemoveOSD(ctx, data.Config)
+	case "ovn-initialize":
+		return ovn.InitializeCluster(ctx, data.Config)
+	case "ovn-refresh-images":
+		return ovn.RefreshOCIImages(ctx, data.Config)
 	default:
 		return errors.New("unsupported action '" + data.Action + "'")
 	}
@@ -202,6 +207,14 @@ func (a *incus) Get(ctx context.Context) (any, error) {
 	}
 
 	a.state.Applications.Incus.State.Services.Ceph = *cephState
+
+	// Update the managed OVN service state.
+	ovnState, err := ovn.GetServiceState(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	a.state.Applications.Incus.State.Services.OVN = *ovnState
 
 	return a.state.Applications.Incus, nil
 }
