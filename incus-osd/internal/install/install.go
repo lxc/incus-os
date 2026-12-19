@@ -37,7 +37,7 @@ type Install struct {
 
 var cdromDevice = "/dev/sr0"
 
-var cdromMappedDevice = "/dev/mapper/sr0"
+var cdromMappedDevice = "/dev/loop0"
 
 var cdromRegex = regexp.MustCompile(`^/dev/sr(\d+)`)
 
@@ -420,13 +420,37 @@ func runningFromCDROM() bool {
 		return false
 	}
 
-	// Most of the time we'll be running from /dev/sr0; if not, update variables as needed.
-	if underlyingDevice != cdromDevice {
-		cdromDevice = underlyingDevice
-		cdromMappedDevice = "/dev/mapper/sr" + cdromRegex.FindStringSubmatch(underlyingDevice)[1]
+	// Track the CDROM and the loop device exposing its partitions.
+	cdromDevice = underlyingDevice
+
+	loopDevice, err := cdromLoopDevice(underlyingDevice)
+	if err == nil {
+		cdromMappedDevice = loopDevice
 	}
 
 	return true
+}
+
+// cdromLoopDevice returns the loop device backed by the given CDROM.
+func cdromLoopDevice(device string) (string, error) {
+	backingFiles, err := filepath.Glob("/sys/class/block/loop*/loop/backing_file")
+	if err != nil {
+		return "", err
+	}
+
+	for _, backingFile := range backingFiles {
+		content, err := os.ReadFile(backingFile)
+		if err != nil {
+			continue
+		}
+
+		// The backing file path is relative to the devtmpfs mount.
+		if filepath.Base(strings.TrimSpace(string(content))) == filepath.Base(device) {
+			return filepath.Join("/dev", filepath.Base(filepath.Dir(filepath.Dir(backingFile)))), nil
+		}
+	}
+
+	return "", errors.New("no loop device found for " + device)
 }
 
 // getSourceDevice determines the underlying device incus-osd is running on and if it is read-only.
@@ -1210,9 +1234,7 @@ func waitTPMTests(ctx context.Context) error {
 // nvme and mmc devices have partitions named "pN", while traditional disk partitions are just "N".
 // Multipath devices have their partitions named "-partN".
 func GetPartitionPrefix(device string) string {
-	cdromMatched, _ := regexp.MatchString(`/mapper/sr\d+`, device)
-
-	if strings.Contains(device, "/nvme") || strings.Contains(device, "/mmcblk") || cdromMatched {
+	if strings.Contains(device, "/nvme") || strings.Contains(device, "/mmcblk") || strings.Contains(device, "/loop") {
 		return "p"
 	}
 
