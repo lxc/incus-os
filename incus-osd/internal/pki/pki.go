@@ -10,6 +10,7 @@ import (
 	"errors"
 	"math/big"
 	"net"
+	"slices"
 	"time"
 )
 
@@ -133,6 +134,42 @@ func (a *Authority) Issue(name string, server bool, sans ...string) (*Keypair, e
 	}
 
 	return ret, nil
+}
+
+// Covers reports whether a certificate was issued by the authority for all the given names and addresses.
+func (a *Authority) Covers(cert []byte, sans ...string) bool {
+	block, _ := pem.Decode(cert)
+	if block == nil {
+		return false
+	}
+
+	parsed, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return false
+	}
+
+	err = parsed.CheckSignatureFrom(a.cert)
+	if err != nil {
+		return false
+	}
+
+	// Leave some time to replace it ahead of its expiry.
+	if time.Now().AddDate(0, 3, 0).After(parsed.NotAfter) {
+		return false
+	}
+
+	for _, san := range sans {
+		ip := net.ParseIP(san)
+		if ip != nil {
+			if !slices.ContainsFunc(parsed.IPAddresses, ip.Equal) {
+				return false
+			}
+		} else if !slices.Contains(parsed.DNSNames, san) {
+			return false
+		}
+	}
+
+	return true
 }
 
 // template returns the fields common to all certificates.
