@@ -277,7 +277,9 @@ update-app-versions:
 
 .PHONY: update-api
 update-api:
+ifeq ($(shell command -v swagger),)
 	$(GO) install -v -x github.com/go-swagger/go-swagger/cmd/swagger@master
+endif
 	swagger generate spec -o doc/rest-api.yaml -w ./incus-osd/cmd/incus-osd -m -x github.com/lxc/incus/v7 -x github.com/FuturFusion/migration-manager -x github.com/FuturFusion/operations-center
 
 .PHONY: doc-setup
