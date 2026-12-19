@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>IncusOS</title>
+    <style>
+      body { font-family: sans-serif; max-width: 40em; margin: 4em auto; padding: 0 1em; color: #222; }
+      h1 { font-weight: normal; }
+      ul { list-style: none; padding: 0; }
+      li { margin: 1em 0; padding: 1em; border: 1px solid #ccc; border-radius: 0.5em; }
+      li a { font-size: 1.2em; }
+      li p { margin: 0.5em 0 0; color: #555; }
+      footer { margin-top: 3em; color: #555; font-size: 0.9em; }
+    </style>
+  </head>
+  <body>
+    <h1>IncusOS</h1>
+    <p>The following services are available on this deployment.</p>
+    <ul>
+{{- range .Services }}
+      <li>
+        <a href="{{ .URL }}"{{ if .Port }} data-port="{{ .Port }}"{{ end }}>{{ .Name }}</a>
+        <p>{{ .Description }}</p>
+      </li>
+{{- end }}
+    </ul>
+{{- if eq .Certificate "internal" }}
+    <footer>
+      The services use certificates issued by a certificate authority specific to this deployment.
+      Its <a href="/ca.crt">certificate</a> can be added to your browser or system to trust them.
+    </footer>
+{{- end }}
+    <script>
+      // Services on their own port are reached through the address used for this page.
+      for (const link of document.querySelectorAll("a[data-port]")) {
+        link.href = "https://" + location.hostname + ":" + link.dataset.port + "/";
+      }
+    </script>
+  </body>
+</html>
