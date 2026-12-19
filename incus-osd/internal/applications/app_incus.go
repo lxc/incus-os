@@ -23,6 +23,7 @@ import (
 	"github.com/lxc/incus-os/incus-osd/internal/ceph"
 	"github.com/lxc/incus-os/incus-osd/internal/ovn"
 	"github.com/lxc/incus-os/incus-osd/internal/rest/response"
+	"github.com/lxc/incus-os/incus-osd/internal/reverseproxy"
 	"github.com/lxc/incus-os/incus-osd/internal/seed"
 	"github.com/lxc/incus-os/incus-osd/internal/storage"
 	"github.com/lxc/incus-os/incus-osd/internal/systemd"
@@ -63,6 +64,12 @@ func (a *incus) Action(ctx context.Context, data api.ApplicationAction) error {
 		return ovn.InitializeCluster(ctx, data.Config)
 	case "ovn-refresh-images":
 		return ovn.RefreshOCIImages(ctx, data.Config)
+	case "reverse-proxy-configure":
+		return reverseproxy.ConfigureProxy(ctx, data.Config)
+	case "reverse-proxy-initialize":
+		return reverseproxy.InitializeProxy(ctx, data.Config)
+	case "reverse-proxy-refresh-images":
+		return reverseproxy.RefreshOCIImages(ctx, data.Config)
 	default:
 		return errors.New("unsupported action '" + data.Action + "'")
 	}
@@ -215,6 +222,14 @@ func (a *incus) Get(ctx context.Context) (any, error) {
 	}
 
 	a.state.Applications.Incus.State.Services.OVN = *ovnState
+
+	// Update the managed reverse proxy state.
+	reverseProxyState, err := reverseproxy.GetServiceState(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	a.state.Applications.Incus.State.Services.ReverseProxy = *reverseProxyState
 
 	return a.state.Applications.Incus, nil
 }
