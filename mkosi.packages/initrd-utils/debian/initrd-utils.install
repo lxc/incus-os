@@ -26,7 +26,6 @@ systemd-fsck@dev-disk-by\x2dpartlabel-esp.service usr/lib/systemd/system/
 systemd-cryptsetup.conf usr/lib/systemd/system/systemd-cryptsetup@root.service.d/
 systemd-repart.conf     usr/lib/systemd/system/systemd-repart.service.d/
 
-99-add-cdrom-partitions.rules usr/lib/udev/rules.d/
 99-recovery-key.rules         usr/lib/udev/rules.d/
 
 repart.d        usr/lib/incus-os/
