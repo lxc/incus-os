@@ -30,6 +30,7 @@ type ApplicationIncusState struct {
 // ApplicationIncusStateServices represents the state of the services managed through the Incus application.
 type ApplicationIncusStateServices struct {
 	Ceph ApplicationIncusStateServicesCeph `json:"ceph" yaml:"ceph"`
+	OVN  ApplicationIncusStateServicesOVN  `json:"ovn"  yaml:"ovn"`
 }
 
 // ApplicationIncusStateServicesCeph represents the state of a managed Ceph cluster.
@@ -44,6 +45,12 @@ type ApplicationIncusStateServicesCeph struct {
 type ApplicationIncusStateServicesCephOSD struct {
 	Host   string `json:"host"   yaml:"host"`
 	Device string `json:"device" yaml:"device"`
+}
+
+// ApplicationIncusStateServicesOVN represents the state of a managed OVN control plane.
+type ApplicationIncusStateServicesOVN struct {
+	Deployed bool   `json:"deployed"          yaml:"deployed"`
+	Version  string `json:"version,omitempty" yaml:"version,omitempty"`
 }
 
 // ApplicationIncus represents the state and configuration of the Incus application.
