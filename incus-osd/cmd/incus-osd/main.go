@@ -173,8 +173,11 @@ func main() {
 		}
 	}
 
-	// Clear the reboot flag on startup.
+	// Clear the reboot flag and the update status on startup.
 	s.System.Update.State.NeedsReboot = false
+	s.System.Update.State.InProgress = false
+	s.System.Update.State.OSStatus = ""
+	s.System.Update.State.ApplicationStatus = nil
 
 	// Restore a prior good network configuration, if present.
 	if s.PriorNetworkConfig != nil {
