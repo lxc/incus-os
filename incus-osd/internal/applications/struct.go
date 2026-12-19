@@ -5,6 +5,8 @@ import (
 	"crypto/tls"
 	"io"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/lxc/incus-os/incus-osd/api"
 	"github.com/lxc/incus-os/incus-osd/internal/rest/response"
 )
@@ -34,6 +36,7 @@ type Application interface { //nolint:interfacebloat
 	IsRunning(ctx context.Context) bool
 	Name() string
 	NeedsLateUpdateCheck() bool
+	ProvidesNetworking() bool
 	Restart(ctx context.Context) error
 	RestoreBackup(archive io.Reader) error
 	SetFriendlyVersion(ctx context.Context) error
@@ -47,4 +50,9 @@ type Application interface { //nolint:interfacebloat
 	UpdateConfig(ctx context.Context, req any) error
 	WipeLocalData(ctx context.Context) error
 	Version() string
+}
+
+// MetricsProvider is implemented by applications which provide their own metrics.
+type MetricsProvider interface {
+	Metrics(ctx context.Context) ([]prometheus.Metric, error)
 }

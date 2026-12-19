@@ -411,7 +411,8 @@ func validateName(name string) error {
 }
 
 func validateLoopbacks(loopbacks []api.SystemNetworkLoopback) error {
-	seen := map[netip.Prefix]bool{}
+	// Each VRF is a separate address space, so only check for duplicates in the same VRF.
+	seen := map[string]map[netip.Prefix]bool{}
 
 	for index, loopback := range loopbacks {
 		err := validateName(loopback.Name)
@@ -421,6 +422,10 @@ func validateLoopbacks(loopbacks []api.SystemNetworkLoopback) error {
 
 		if len(loopback.Addresses) == 0 {
 			return fmt.Errorf("loopback %d has no addresses", index)
+		}
+
+		if seen[loopback.VRF] == nil {
+			seen[loopback.VRF] = map[netip.Prefix]bool{}
 		}
 
 		for addrIndex, address := range loopback.Addresses {
@@ -437,11 +442,11 @@ func validateLoopbacks(loopbacks []api.SystemNetworkLoopback) error {
 				return fmt.Errorf("loopback %d address %d '%s' is reserved", index, addrIndex, address)
 			}
 
-			if seen[prefix.Masked()] {
+			if seen[loopback.VRF][prefix.Masked()] {
 				return fmt.Errorf("loopback %d address %d '%s' is a duplicate", index, addrIndex, address)
 			}
 
-			seen[prefix.Masked()] = true
+			seen[loopback.VRF][prefix.Masked()] = true
 		}
 
 		if loopback.DNS == nil {
@@ -459,6 +464,89 @@ func validateLoopbacks(loopbacks []api.SystemNetworkLoopback) error {
 			if domain == "" || strings.ContainsAny(domain, " \t\n") {
 				return fmt.Errorf("loopback %d search domain %d '%s' is invalid", index, domainIndex, domain)
 			}
+		}
+	}
+
+	return nil
+}
+
+func validateVRFs(cfg *api.SystemNetworkConfig) error {
+	tables := []int{}
+
+	for index, vrf := range cfg.VRFs {
+		err := validateName(vrf.Name)
+		if err != nil {
+			return fmt.Errorf("vrf %d %s", index, err.Error())
+		}
+
+		if vrf.Table < 1 || vrf.Table > 4294967295 {
+			return fmt.Errorf("vrf %d table %d must be between 1 and 4294967295", index, vrf.Table)
+		}
+
+		// The default, main and local tables, and the tables used for WireGuard default routes.
+		if vrf.Table == 253 || vrf.Table == 254 || vrf.Table == 255 || (vrf.Table >= wireguardBaseTable && vrf.Table < wireguardBaseTable+len(cfg.Wireguard)) {
+			return fmt.Errorf("vrf %d table %d is reserved", index, vrf.Table)
+		}
+
+		if slices.Contains(tables, vrf.Table) {
+			return fmt.Errorf("vrf %d table %d is already used by another vrf", index, vrf.Table)
+		}
+
+		tables = append(tables, vrf.Table)
+	}
+
+	// Check the VRF members.
+	checkMember := func(kind string, name string, vrf string, roles []string) error {
+		if vrf == "" {
+			return nil
+		}
+
+		if !slices.ContainsFunc(cfg.VRFs, func(v api.SystemNetworkVRF) bool { return v.Name == vrf }) {
+			return fmt.Errorf("%s '%s' vrf '%s' doesn't exist", kind, name, vrf)
+		}
+
+		// The host's own services (API, DNS, NTP, updates, clustering) and the VXLAN devices run in the default VRF.
+		for _, role := range []string{api.SystemNetworkInterfaceRoleManagement, api.SystemNetworkInterfaceRoleCluster, api.SystemNetworkInterfaceRoleUnderlay} {
+			if slices.Contains(roles, role) {
+				return fmt.Errorf("%s '%s' with role '%s' cannot be in a vrf", kind, name, role)
+			}
+		}
+
+		return nil
+	}
+
+	for _, iface := range cfg.Interfaces {
+		err := checkMember("interface", iface.Name, iface.VRF, iface.Roles)
+		if err != nil {
+			return err
+		}
+	}
+
+	for _, bond := range cfg.Bonds {
+		err := checkMember("bond", bond.Name, bond.VRF, bond.Roles)
+		if err != nil {
+			return err
+		}
+	}
+
+	for _, vlan := range cfg.VLANs {
+		err := checkMember("vlan", vlan.Name, vlan.VRF, vlan.Roles)
+		if err != nil {
+			return err
+		}
+	}
+
+	for _, wg := range cfg.Wireguard {
+		err := checkMember("wireguard", wg.Name, wg.VRF, wg.Roles)
+		if err != nil {
+			return err
+		}
+	}
+
+	for _, loopback := range cfg.Loopbacks {
+		err := checkMember("loopback", loopback.Name, loopback.VRF, nil)
+		if err != nil {
+			return err
 		}
 	}
 
@@ -510,7 +598,7 @@ func validateRoles(roles []string) error {
 
 	for _, role := range roles {
 		// Confirm role is valid.
-		if !slices.Contains([]string{api.SystemNetworkInterfaceRoleManagement, api.SystemNetworkInterfaceRoleCluster, api.SystemNetworkInterfaceRoleInstances, api.SystemNetworkInterfaceRoleStorage}, role) {
+		if !slices.Contains([]string{api.SystemNetworkInterfaceRoleManagement, api.SystemNetworkInterfaceRoleCluster, api.SystemNetworkInterfaceRoleInstances, api.SystemNetworkInterfaceRoleStorage, api.SystemNetworkInterfaceRoleUnderlay}, role) {
 			return fmt.Errorf("role %q is unsupported", role)
 		}
 
@@ -768,3 +856,220 @@ var (
 	linkSpeedModeRegex = regexp.MustCompile(`^[0-9]+base[a-z0-9-]+-(half|full|fec)$`)
 	linkOtherModes     = []string{"pause", "asym-pause", "autonegotiation", "tp", "aui", "mii", "fibre", "bnc", "backplane", "fec-none", "fec-rs", "fec-baser", "fec-llrs"}
 )
+
+// staticHostAddresses returns the static addresses of the default VRF, where VXLAN devices listen.
+func staticHostAddresses(cfg *api.SystemNetworkConfig) []netip.Addr {
+	addresses := []string{}
+
+	for _, iface := range cfg.Interfaces {
+		if iface.VRF == "" {
+			addresses = append(addresses, iface.Addresses...)
+		}
+	}
+
+	for _, bond := range cfg.Bonds {
+		if bond.VRF == "" {
+			addresses = append(addresses, bond.Addresses...)
+		}
+	}
+
+	for _, vlan := range cfg.VLANs {
+		if vlan.VRF == "" {
+			addresses = append(addresses, vlan.Addresses...)
+		}
+	}
+
+	for _, loopback := range cfg.Loopbacks {
+		if loopback.VRF == "" {
+			addresses = append(addresses, loopback.Addresses...)
+		}
+	}
+
+	ret := []netip.Addr{}
+
+	for _, address := range addresses {
+		prefix, err := netip.ParsePrefix(address)
+		if err != nil {
+			continue
+		}
+
+		ret = append(ret, prefix.Addr())
+	}
+
+	return ret
+}
+
+// underlayAddresses returns the static addresses of the interfaces with the underlay role and of the loopbacks
+// in the default VRF, or nil when no interface has the underlay role.
+func underlayAddresses(cfg *api.SystemNetworkConfig) []netip.Addr {
+	addresses := []string{}
+	found := false
+
+	add := func(roles []string, vrf string, ifaceAddresses []string) {
+		if vrf != "" || !slices.Contains(roles, api.SystemNetworkInterfaceRoleUnderlay) {
+			return
+		}
+
+		found = true
+
+		addresses = append(addresses, ifaceAddresses...)
+	}
+
+	for _, iface := range cfg.Interfaces {
+		add(iface.Roles, iface.VRF, iface.Addresses)
+	}
+
+	for _, bond := range cfg.Bonds {
+		add(bond.Roles, bond.VRF, bond.Addresses)
+	}
+
+	for _, vlan := range cfg.VLANs {
+		add(vlan.Roles, vlan.VRF, vlan.Addresses)
+	}
+
+	for _, wg := range cfg.Wireguard {
+		add(wg.Roles, "", wg.Addresses)
+	}
+
+	if !found {
+		return nil
+	}
+
+	for _, loopback := range cfg.Loopbacks {
+		if loopback.VRF == "" {
+			addresses = append(addresses, loopback.Addresses...)
+		}
+	}
+
+	ret := []netip.Addr{}
+
+	for _, address := range addresses {
+		prefix, err := netip.ParsePrefix(address)
+		if err != nil {
+			continue
+		}
+
+		ret = append(ret, prefix.Addr())
+	}
+
+	return ret
+}
+
+func validateVTEP(vtep *api.SystemNetworkVTEP, hostAddresses []netip.Addr, underlay []netip.Addr) error {
+	if vtep == nil {
+		return nil
+	}
+
+	if vtep.Bridge != "" {
+		err := validateName(vtep.Bridge)
+		if err != nil {
+			return fmt.Errorf("vtep bridge %s", err.Error())
+		}
+	}
+
+	if vtep.Local != "" {
+		local, err := netip.ParseAddr(vtep.Local)
+		if err != nil {
+			return fmt.Errorf("vtep invalid local address '%s'", vtep.Local)
+		}
+
+		if !slices.Contains(hostAddresses, local) {
+			return fmt.Errorf("vtep local address '%s' isn't a static address of the host outside of a vrf", vtep.Local)
+		}
+
+		if underlay != nil && !slices.Contains(underlay, local) {
+			return fmt.Errorf("vtep local address '%s' isn't on an underlay interface or the loopback", vtep.Local)
+		}
+	}
+
+	if vtep.Port < 0 || vtep.Port > 65535 {
+		return fmt.Errorf("vtep port %d out of range", vtep.Port)
+	}
+
+	err := validateMTU(vtep.MTU)
+	if err != nil {
+		return fmt.Errorf("vtep %s", err.Error())
+	}
+
+	for _, source := range vtep.FirewallSources {
+		err := validateFirewallSource(source)
+		if err != nil {
+			return fmt.Errorf("vtep %s", err.Error())
+		}
+	}
+
+	return nil
+}
+
+// validateFirewallSource checks that a VXLAN firewall source is an address or a subnet.
+func validateFirewallSource(source string) error {
+	_, err := netip.ParsePrefix(source)
+	if err != nil {
+		_, err = netip.ParseAddr(source)
+	}
+
+	if err != nil {
+		return fmt.Errorf("invalid firewall source '%s'", source)
+	}
+
+	return nil
+}
+
+// validateVXLANs checks the VXLANs: VLANs of the VTEP's bridge, each mapped to its own VNI.
+func validateVXLANs(cfg *api.SystemNetworkConfig) error {
+	err := validateVTEP(cfg.VTEP, staticHostAddresses(cfg), underlayAddresses(cfg))
+	if err != nil {
+		return err
+	}
+
+	if len(cfg.VXLANs) == 0 {
+		return nil
+	}
+
+	if cfg.VTEP == nil || cfg.VTEP.Local == "" {
+		return errors.New("vxlans need a vtep with a local address")
+	}
+
+	if cfg.VTEP.Bridge == "" {
+		return errors.New("vxlans need a vtep with a bridge")
+	}
+
+	vnis := []int{}
+	vlans := []int{}
+
+	for index, vxlan := range cfg.VXLANs {
+		err := validateName(vxlan.Name)
+		if err != nil {
+			return fmt.Errorf("vxlan %d %s", index, err.Error())
+		}
+
+		if vxlan.VNI < 1 || vxlan.VNI > 16777215 {
+			return fmt.Errorf("vxlan %d vni %d must be between 1 and 16777215", index, vxlan.VNI)
+		}
+
+		if slices.Contains(vnis, vxlan.VNI) {
+			return fmt.Errorf("vxlan %d vni %d is already used by another vxlan", index, vxlan.VNI)
+		}
+
+		vnis = append(vnis, vxlan.VNI)
+
+		if vxlan.VLAN < 1 || vxlan.VLAN > 4094 {
+			return fmt.Errorf("vxlan %d vlan %d must be between 1 and 4094", index, vxlan.VLAN)
+		}
+
+		if slices.Contains(vlans, vxlan.VLAN) {
+			return fmt.Errorf("vxlan %d vlan %d is already used by another vxlan", index, vxlan.VLAN)
+		}
+
+		vlans = append(vlans, vxlan.VLAN)
+
+		for _, source := range vxlan.FirewallSources {
+			err := validateFirewallSource(source)
+			if err != nil {
+				return fmt.Errorf("vxlan %d %s", index, err.Error())
+			}
+		}
+	}
+
+	return nil
+}

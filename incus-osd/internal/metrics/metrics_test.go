@@ -1,13 +1,17 @@
 package metrics
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/require"
 
+	"github.com/lxc/incus-os/incus-osd/internal/applications"
 	"github.com/lxc/incus-os/incus-osd/internal/state"
 )
 
@@ -56,4 +60,40 @@ incusos_update_next_release_info{version="202611250000"} 1
 
 	count := testutil.CollectAndCount(&osCollector{state: s}, prefix+"update_next_release_info")
 	require.Equal(t, 0, count)
+}
+
+// fakeApp is an application that provides its own metrics, or fails to.
+type fakeApp struct {
+	applications.Application
+
+	metrics []prometheus.Metric
+	err     error
+}
+
+func (*fakeApp) Name() string { return "fake" }
+
+func (a *fakeApp) Metrics(_ context.Context) ([]prometheus.Metric, error) {
+	return a.metrics, a.err
+}
+
+// plainApp is an application without metrics of its own.
+type plainApp struct {
+	applications.Application
+}
+
+func TestApplicationMetrics(t *testing.T) {
+	t.Parallel()
+
+	desc := prometheus.NewDesc(prefix+"fake_up", "Fake.", nil, nil)
+	m := prometheus.MustNewConstMetric(desc, prometheus.GaugeValue, 1)
+
+	apps := []applications.Application{
+		&plainApp{},
+		&fakeApp{err: errors.New("boom")},
+		&fakeApp{metrics: []prometheus.Metric{m}},
+	}
+
+	// A failing application doesn't hold back the others.
+	got := applicationMetrics(t.Context(), apps)
+	require.Equal(t, []prometheus.Metric{m}, got)
 }

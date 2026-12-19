@@ -19,6 +19,7 @@ type ImagesPost struct {
 // ImagesPostSeeds represents the seed data included in a ImagesPost request.
 type ImagesPostSeeds struct {
 	Applications     *apiseed.Applications     `json:"applications"      yaml:"applications"`
+	Bird             *apiseed.Bird             `json:"bird"              yaml:"bird"`
 	Incus            *apiseed.Incus            `json:"incus"             yaml:"incus"`
 	Install          *apiseed.Install          `json:"install"           yaml:"install"`
 	MigrationManager *apiseed.MigrationManager `json:"migration-manager" yaml:"migration-manager"` //nolint:tagliatelle

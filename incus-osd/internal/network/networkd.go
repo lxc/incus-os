@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net"
 	"os"
@@ -22,6 +23,7 @@ import (
 	ocapi "github.com/FuturFusion/operations-center/shared/api"
 	"github.com/lxc/incus/v7/shared/subprocess"
 	"github.com/lxc/incus/v7/shared/units"
+	"github.com/vishvananda/netlink"
 
 	"github.com/lxc/incus-os/incus-osd/api"
 	"github.com/lxc/incus-os/incus-osd/internal/nftables"
@@ -143,6 +145,12 @@ func ApplyNetworkConfiguration(ctx context.Context, s *state.State, networkCfg *
 		return err
 	}
 
+	// Keep VXLAN traffic on the underlay.
+	err = nftables.ApplyVXLANFilters(ctx, networkCfg)
+	if err != nil {
+		return err
+	}
+
 	// Apply the forwarding firewall rules.
 	err = nftables.ApplyForwardFilters(ctx, networkCfg)
 	if err != nil {
@@ -151,6 +159,18 @@ func ApplyNetworkConfiguration(ctx context.Context, s *state.State, networkCfg *
 
 	// Apply the conntrack bypass rules.
 	err = nftables.ApplyNotrackFilters(ctx, networkCfg)
+	if err != nil {
+		return err
+	}
+
+	// Look up the local table after the VRF tables while VRFs exist.
+	err = setLocalRulePriority(len(networkCfg.VRFs) > 0)
+	if err != nil {
+		return err
+	}
+
+	// Turn on routing before the interfaces come up.
+	err = applyRoutingSysctls(ctx, networkCfg)
 	if err != nil {
 		return err
 	}
@@ -176,36 +196,13 @@ func ApplyNetworkConfiguration(ctx context.Context, s *state.State, networkCfg *
 		return err
 	}
 
-	// Wait for network services (currently DNS and NTP) to become available unless
-	// IgnoreServiceChecks is set to true in the network configuration.
-	if !networkCfg.IgnoreServiceChecks {
-		// Wait for DNS to be functional.
-		err := waitForDNS(ctx, timeout)
-		if err != nil {
-			if !isDaemonStartup {
-				return err
-			}
-
-			slog.WarnContext(ctx, "DNS check failed, system may have trouble resolving hostnames")
-		}
-
-		// (Re)start NTP time synchronization. Since we might be overriding the default fallback NTP servers,
-		// the service is disabled by default and only started once we have performed the network (re)configuration.
-		err = systemd.RestartUnit(ctx, "systemd-timesyncd")
+	// At daemon startup, the caller waits for network services and refreshes the provider
+	// registration itself, once any application that provides networking has started.
+	if !isDaemonStartup {
+		err = WaitForServices(ctx, networkCfg, timeout, false)
 		if err != nil {
 			return err
 		}
-
-		// Wait up to 30 seconds for NTP synchronization, but don't fail if it doesn't happen.
-		err = waitForSystemdTimesyncd(ctx, 30*time.Second)
-		if err != nil {
-			slog.WarnContext(ctx, "systemd-timesyncd failed to perform NTP synchronization, system time may be incorrect")
-		}
-	} else {
-		slog.WarnContext(ctx, "IgnoreServiceChecks is set to true, not waiting for DNS and NTP before continuing system boot")
-
-		// Attempt to start NTP time synchronization, but ignore any error.
-		_ = systemd.StartUnit(ctx, "systemd-timesyncd")
 	}
 
 	// Refresh the state struct.
@@ -214,23 +211,8 @@ func ApplyNetworkConfiguration(ctx context.Context, s *state.State, networkCfg *
 		return err
 	}
 
-	// Refresh registration, delaying by 30 seconds if needed to allow the provider to become available,
-	// such as when IncusOS is self-hosting Operations Center.
-	if refresh != nil {
-		// #nosec G118
-		go func() { //nolint:contextcheck
-			if delayRefreshCheck {
-				time.Sleep(30 * time.Second)
-			}
-
-			ctx, ctxCancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer ctxCancel()
-
-			err := refresh(ctx, s, ocapi.ServerSelfUpdateCauseNetworkConfigChanged)
-			if err != nil {
-				slog.WarnContext(ctx, "Failed to refresh provider registration", "err", err)
-			}
-		}()
+	if !isDaemonStartup {
+		RefreshProvider(s, refresh, delayRefreshCheck) //nolint:contextcheck // The refresh outlives the request, as before.
 	}
 
 	return nil
@@ -250,7 +232,7 @@ func ValidateNetworkConfiguration(ctx context.Context, networkCfg *api.SystemNet
 
 	for _, iface := range networkCfg.Interfaces {
 		if slices.Contains(names, iface.Name) {
-			return errors.New("duplicate interface/bond/vlan/wireguard/loopback name: " + iface.Name)
+			return errors.New("duplicate interface/bond/vlan/wireguard/loopback/vrf/vxlan name: " + iface.Name)
 		}
 
 		if slices.Contains(macs, iface.Hwaddr) {
@@ -264,7 +246,7 @@ func ValidateNetworkConfiguration(ctx context.Context, networkCfg *api.SystemNet
 
 	for _, bond := range networkCfg.Bonds {
 		if slices.Contains(names, bond.Name) {
-			return errors.New("duplicate interface/bond/vlan/wireguard/loopback name: " + bond.Name)
+			return errors.New("duplicate interface/bond/vlan/wireguard/loopback/vrf/vxlan name: " + bond.Name)
 		}
 
 		names = append(names, bond.Name)
@@ -302,7 +284,7 @@ func ValidateNetworkConfiguration(ctx context.Context, networkCfg *api.SystemNet
 
 	for _, vlan := range networkCfg.VLANs {
 		if slices.Contains(names, vlan.Name) {
-			return errors.New("duplicate interface/bond/vlan/wireguard/loopback name: " + vlan.Name)
+			return errors.New("duplicate interface/bond/vlan/wireguard/loopback/vrf/vxlan name: " + vlan.Name)
 		}
 
 		names = append(names, vlan.Name)
@@ -311,7 +293,7 @@ func ValidateNetworkConfiguration(ctx context.Context, networkCfg *api.SystemNet
 
 	for _, wg := range networkCfg.Wireguard {
 		if slices.Contains(names, wg.Name) {
-			return errors.New("duplicate interface/bond/vlan/wireguard/loopback name: " + wg.Name)
+			return errors.New("duplicate interface/bond/vlan/wireguard/loopback/vrf/vxlan name: " + wg.Name)
 		}
 
 		names = append(names, wg.Name)
@@ -320,11 +302,32 @@ func ValidateNetworkConfiguration(ctx context.Context, networkCfg *api.SystemNet
 
 	for _, loopback := range networkCfg.Loopbacks {
 		if slices.Contains(names, loopback.Name) {
-			return errors.New("duplicate interface/bond/vlan/wireguard/loopback name: " + loopback.Name)
+			return errors.New("duplicate interface/bond/vlan/wireguard/loopback/vrf/vxlan name: " + loopback.Name)
 		}
 
 		names = append(names, loopback.Name)
 		numIPs += len(loopback.Addresses)
+	}
+
+	for _, vrf := range networkCfg.VRFs {
+		if slices.Contains(names, vrf.Name) {
+			return errors.New("duplicate interface/bond/vlan/wireguard/loopback/vrf/vxlan name: " + vrf.Name)
+		}
+
+		names = append(names, vrf.Name)
+	}
+
+	for _, vxlan := range networkCfg.VXLANs {
+		if slices.Contains(names, vxlan.Name) {
+			return errors.New("duplicate interface/bond/vlan/wireguard/loopback/vrf/vxlan name: " + vxlan.Name)
+		}
+
+		names = append(names, vxlan.Name)
+	}
+
+	vxlanBridge := networkCfg.VXLANBridge()
+	if vxlanBridge != "" && slices.Contains(names, vxlanBridge) {
+		return errors.New("duplicate interface/bond/vlan/wireguard/loopback/vrf/vxlan name: " + vxlanBridge)
 	}
 
 	if numIPs == 0 {
@@ -356,6 +359,21 @@ func ValidateNetworkConfiguration(ctx context.Context, networkCfg *api.SystemNet
 	}
 
 	err = validateLoopbacks(networkCfg.Loopbacks)
+	if err != nil {
+		return err
+	}
+
+	err = validateVRFRoutes(networkCfg.VRFs)
+	if err != nil {
+		return err
+	}
+
+	err = validateVRFs(networkCfg)
+	if err != nil {
+		return err
+	}
+
+	err = validateVXLANs(networkCfg)
 	if err != nil {
 		return err
 	}
@@ -464,10 +482,71 @@ func UpdateNetworkState(ctx context.Context, n *api.SystemNetwork) error {
 		n.State.Interfaces[loopback.Name] = loopbackState
 	}
 
+	// State update for VRFs.
+	vrfDevices := []string{}
+
+	for _, v := range n.Config.VRFs {
+		vState, err := getInterfaceState(ctx, "vrf", v.Name, "", "", nil)
+		if err != nil {
+			return err
+		}
+
+		vrfDevices = append(vrfDevices, v.Name)
+		n.State.Interfaces[v.Name] = vState
+	}
+
+	// State update for the VXLAN bridge, which has no addresses and can't be used for management either.
+	if n.Config.VXLANBridge() != "" {
+		name := n.Config.VXLANBridge()
+
+		vState, err := getInterfaceState(ctx, "vxlan", name, "", "", nil)
+		if err != nil {
+			return err
+		}
+
+		vrfDevices = append(vrfDevices, name)
+		n.State.Interfaces[name] = vState
+	}
+
+	for _, i := range n.Config.Interfaces {
+		if i.VRF != "" {
+			vrfDevices = append(vrfDevices, i.Name)
+		}
+	}
+
+	for _, b := range n.Config.Bonds {
+		if b.VRF != "" {
+			vrfDevices = append(vrfDevices, b.Name)
+		}
+	}
+
+	for _, v := range n.Config.VLANs {
+		if v.VRF != "" {
+			vrfDevices = append(vrfDevices, v.Name)
+		}
+	}
+
+	for _, wg := range n.Config.Wireguard {
+		if wg.VRF != "" {
+			vrfDevices = append(vrfDevices, wg.Name)
+		}
+	}
+
+	for _, l := range n.Config.Loopbacks {
+		if l.VRF != "" {
+			vrfDevices = append(vrfDevices, l.Name)
+		}
+	}
+
 	// Ensure required roles exist.
 	if !slices.Contains(rolesFound, api.SystemNetworkInterfaceRoleManagement) || !slices.Contains(rolesFound, api.SystemNetworkInterfaceRoleCluster) {
 		for iName, i := range n.State.Interfaces {
 			iState := i
+
+			// Anything in a VRF can't be used for management.
+			if slices.Contains(vrfDevices, iName) {
+				continue
+			}
 
 			if !slices.Contains(rolesFound, api.SystemNetworkInterfaceRoleManagement) && iState.State == "routable" {
 				if iState.Roles == nil {
@@ -619,7 +698,17 @@ func linkDeviceName(mac string) string {
 }
 
 func parseRoutes(ctx context.Context, iface string) ([]api.SystemNetworkRoute, error) {
-	output, err := subprocess.RunCommandContext(ctx, "ip", "route", "show", "dev", resolveBridge(iface))
+	dev := resolveBridge(iface)
+
+	args := []string{"route", "show", "dev", dev}
+
+	// Routes of a VRF member live in the VRF's table.
+	vrf := getDeviceVRF(dev)
+	if vrf != "" {
+		args = []string{"route", "show", "vrf", vrf, "dev", dev}
+	}
+
+	output, err := subprocess.RunCommandContext(ctx, "ip", args...)
 	if err != nil {
 		// If a network device doesn't (yet) exist, return an empty list of routes.
 		// This may happen if the system is starting up and all network devices have
@@ -644,6 +733,26 @@ func parseRoutes(ctx context.Context, iface string) ([]api.SystemNetworkRoute, e
 	}
 
 	return routes, nil
+}
+
+// getDeviceVRF returns the name of the VRF a network device is enslaved to, if any.
+func getDeviceVRF(dev string) string {
+	link, err := netlink.LinkByName(dev)
+	if err != nil || link.Attrs().MasterIndex == 0 {
+		return ""
+	}
+
+	master, err := netlink.LinkByIndex(link.Attrs().MasterIndex)
+	if err != nil {
+		return ""
+	}
+
+	_, isVRF := master.(*netlink.Vrf)
+	if !isVRF {
+		return ""
+	}
+
+	return master.Attrs().Name
 }
 
 // getWireguardState runs various commands to gather wireguard state for a specific wireguard interface.
@@ -944,7 +1053,7 @@ func getInterfaceState(ctx context.Context, ifaceType string, iface string, hwad
 	switch ifaceType {
 	case "interface", "bond_member":
 		underlyingDevice = "_p" + strings.ToLower(strings.ReplaceAll(hwaddr, ":", ""))
-	case "bond", "physical", "loopback":
+	case "bond", "physical", "loopback", "vrf", "vxlan":
 		underlyingDevice = iface
 	case "vlan":
 		if hwaddr == "" {
@@ -1019,6 +1128,12 @@ func getInterfaceState(ctx context.Context, ifaceType string, iface string, hwad
 func resolveBridge(iface string) string {
 	_, err := os.ReadDir("/sys/class/net/" + iface + "/brif")
 	if err != nil && errors.Is(err, os.ErrNotExist) {
+		return iface
+	}
+
+	// VXLAN bridges have no host-side veth.
+	_, err = os.Stat("/sys/class/net/" + vxlanDeviceName(iface))
+	if err == nil {
 		return iface
 	}
 
@@ -1257,7 +1372,8 @@ func generateNetworkConfiguration(ctx context.Context, networkCfg *api.SystemNet
 		_ = os.Remove(systemd.SystemdResolvedConfigFile)
 	}
 
-	return nil
+	// Generate the global systemd-networkd configuration.
+	return writeOrRemove(systemd.SystemdNetworkdConfigFile, generateNetworkdConfiguration(networkCfg))
 }
 
 // generateResolvedConfiguration returns the global systemd-resolved configuration for the DNS
@@ -1299,6 +1415,132 @@ func generateResolvedConfiguration(networkCfg api.SystemNetworkConfig) string {
 	}
 
 	return b.String()
+}
+
+// generateNetworkdConfiguration returns the global systemd-networkd configuration, or an empty
+// string if the defaults apply.
+func generateNetworkdConfiguration(networkCfg *api.SystemNetworkConfig) string {
+	if !networkCfg.Routing {
+		return ""
+	}
+
+	// Keep systemd-networkd from turning forwarding off when it (re)configures a link.
+	return "[Network]\nIPv4Forwarding=yes\nIPv6Forwarding=yes\n"
+}
+
+// writeOrRemove writes contents to a configuration file, or removes the file if contents is empty.
+func writeOrRemove(path string, contents string) error {
+	if contents == "" {
+		err := os.Remove(path)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+
+		return nil
+	}
+
+	err := os.MkdirAll(filepath.Dir(path), 0o755)
+	if err != nil {
+		return err
+	}
+
+	return os.WriteFile(path, []byte(contents), 0o644)
+}
+
+// routingSysctls are the kernel parameters for a host that routes traffic for its instances.
+var routingSysctls = map[string]string{
+	// Forward packets. Setting "all" also sets the default for new interfaces and, for IPv6,
+	// makes the kernel ignore router advertisements, which systemd-networkd handles itself.
+	"net/ipv4/conf/all/forwarding": "1",
+	"net/ipv6/conf/all/forwarding": "1",
+
+	// Loose reverse path filtering, as ECMP over several uplinks is asymmetric.
+	"net/ipv4/conf/all/rp_filter":     "2",
+	"net/ipv4/conf/default/rp_filter": "2",
+
+	// Spread flows over ECMP next hops by layer 4 (5-tuple) rather than by address only.
+	"net/ipv4/fib_multipath_hash_policy": "1",
+	"net/ipv6/fib_multipath_hash_policy": "1",
+}
+
+// applyRoutingSysctls sets the kernel parameters for a host that routes traffic for its instances.
+// Nothing is reset when routing is off, as Incus turns forwarding on for its own NAT bridges.
+func applyRoutingSysctls(ctx context.Context, networkCfg *api.SystemNetworkConfig) error {
+	if !networkCfg.Routing {
+		return nil
+	}
+
+	for key, value := range routingSysctls {
+		err := os.WriteFile(filepath.Join(systemd.SysctlPath, key), []byte(value), 0o644)
+		if err != nil {
+			return fmt.Errorf("failed to set sysctl %q: %w", key, err)
+		}
+	}
+
+	slog.InfoContext(ctx, "Enabled routing")
+
+	return nil
+}
+
+// WaitForServices waits for network services (currently DNS and NTP) to become available, unless
+// IgnoreServiceChecks is set in the network configuration. At daemon startup, a failed DNS check
+// is only logged.
+func WaitForServices(ctx context.Context, networkCfg *api.SystemNetworkConfig, timeout time.Duration, isDaemonStartup bool) error {
+	// Wait for network services (currently DNS and NTP) to become available unless
+	// IgnoreServiceChecks is set to true in the network configuration.
+	if !networkCfg.IgnoreServiceChecks {
+		// Wait for DNS to be functional.
+		err := waitForDNS(ctx, timeout)
+		if err != nil {
+			if !isDaemonStartup {
+				return err
+			}
+
+			slog.WarnContext(ctx, "DNS check failed, system may have trouble resolving hostnames")
+		}
+
+		// (Re)start NTP time synchronization. Since we might be overriding the default fallback NTP servers,
+		// the service is disabled by default and only started once we have performed the network (re)configuration.
+		err = systemd.RestartUnit(ctx, "systemd-timesyncd")
+		if err != nil {
+			return err
+		}
+
+		// Wait up to 30 seconds for NTP synchronization, but don't fail if it doesn't happen.
+		err = waitForSystemdTimesyncd(ctx, 30*time.Second)
+		if err != nil {
+			slog.WarnContext(ctx, "systemd-timesyncd failed to perform NTP synchronization, system time may be incorrect")
+		}
+	} else {
+		slog.WarnContext(ctx, "IgnoreServiceChecks is set to true, not waiting for DNS and NTP before continuing system boot")
+
+		// Attempt to start NTP time synchronization, but ignore any error.
+		_ = systemd.StartUnit(ctx, "systemd-timesyncd")
+	}
+
+	return nil
+}
+
+// RefreshProvider refreshes the provider registration in the background.
+func RefreshProvider(s *state.State, refresh func(context.Context, *state.State, ocapi.ServerSelfUpdateCause) error, delayRefreshCheck bool) {
+	// Refresh registration, delaying by 30 seconds if needed to allow the provider to become available,
+	// such as when IncusOS is self-hosting Operations Center.
+	if refresh != nil {
+		// #nosec G118
+		go func() { //nolint:contextcheck
+			if delayRefreshCheck {
+				time.Sleep(30 * time.Second)
+			}
+
+			ctx, ctxCancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer ctxCancel()
+
+			err := refresh(ctx, s, ocapi.ServerSelfUpdateCauseNetworkConfigChanged)
+			if err != nil {
+				slog.WarnContext(ctx, "Failed to refresh provider registration", "err", err)
+			}
+		}()
+	}
 }
 
 // waitForUdevInterfaceRename waits up to a provided timeout for udev to pickup and process
@@ -1748,15 +1990,76 @@ func generateNetdevFileContents(networkCfg api.SystemNetworkConfig) ([]networkdC
 		})
 	}
 
+	// Create VRFs.
+	for _, v := range networkCfg.VRFs {
+		buf.Reset()
+
+		err := t.Execute(&buf, netdevFileVariables{
+			Type:     "vrf",
+			Name:     v.Name,
+			VRFTable: v.Table,
+		})
+		if err != nil {
+			return nil, err
+		}
+
+		ret = append(ret, networkdConfigFile{
+			Name:     fmt.Sprintf("09-%s.netdev", v.Name),
+			Contents: buf.String(),
+		})
+	}
+
+	// One VLAN-aware bridge with a single VXLAN device carries all VXLANs. The routing daemon sets the VLANs of
+	// the VXLAN port and their VNIs.
+	if networkCfg.VXLANBridge() != "" {
+		vtep := networkCfg.VTEP
+
+		buf.Reset()
+
+		err := t.Execute(&buf, netdevFileVariables{
+			Type:          "bridge",
+			Name:          vtep.Bridge,
+			MTU:           vtep.MTU,
+			NoDefaultPVID: true,
+		})
+		if err != nil {
+			return nil, err
+		}
+
+		ret = append(ret, networkdConfigFile{
+			Name:     fmt.Sprintf("12-%s.netdev", vtep.Bridge),
+			Contents: buf.String(),
+		})
+
+		buf.Reset()
+
+		err = t.Execute(&buf, netdevFileVariables{
+			Type:       "vxlan",
+			Name:       vxlanDeviceName(vtep.Bridge),
+			MTU:        vtep.MTU,
+			VXLANLocal: vtep.Local,
+			VXLANPort:  networkCfg.VXLANPort(),
+		})
+		if err != nil {
+			return nil, err
+		}
+
+		ret = append(ret, networkdConfigFile{
+			Name:     fmt.Sprintf("12-%s.netdev", vxlanDeviceName(vtep.Bridge)),
+			Contents: buf.String(),
+		})
+	}
+
 	// Create wireguard.
 	for i, w := range networkCfg.Wireguard {
 		buf.Reset()
 
-		// Mark the tunnel's own traffic so it can bypass a default route going through it.
+		// Mark the tunnel's own traffic so it can bypass a default route going through it. In a VRF, the
+		// default route is in the table of the VRF, which the tunnel's own traffic doesn't use.
 		firewallMark := 0
 
 		_, defaultRoutes := splitDefaultRoutes(w.Routes)
-		if len(defaultRoutes) > 0 {
+		if len(defaultRoutes) > 0 && w.VRF == "" {
 			firewallMark = wireguardBaseTable + i
 		}
 
@@ -1841,6 +2144,7 @@ func generateNetworkFileContents(ctx context.Context, networkCfg api.SystemNetwo
 			TimeConfig:        networkCfg.Time,
 			Addresses:         i.Addresses,
 			Routes:            i.Routes,
+			VRF:               i.VRF,
 		})
 		if err != nil {
 			return nil, err
@@ -1974,6 +2278,7 @@ func generateNetworkFileContents(ctx context.Context, networkCfg api.SystemNetwo
 			TimeConfig:        networkCfg.Time,
 			Addresses:         b.Addresses,
 			Routes:            b.Routes,
+			VRF:               b.VRF,
 		})
 		if err != nil {
 			return nil, err
@@ -2067,6 +2372,7 @@ func generateNetworkFileContents(ctx context.Context, networkCfg api.SystemNetwo
 			TimeConfig:        networkCfg.Time,
 			Addresses:         v.Addresses,
 			Routes:            v.Routes,
+			VRF:               v.VRF,
 		})
 		if err != nil {
 			return nil, err
@@ -2090,8 +2396,12 @@ func generateNetworkFileContents(ctx context.Context, networkCfg api.SystemNetwo
 
 		buf.Reset()
 
-		// Default routes go to a dedicated table which the tunnel's own traffic skips.
+		// Default routes go to a dedicated table which the tunnel's own traffic skips. In a VRF, all routes
+		// go to the table of the VRF, as the tunnel's own traffic stays in the default VRF.
 		routes, defaultRoutes := splitDefaultRoutes(wg.Routes)
+		if wg.VRF != "" {
+			routes, defaultRoutes = wg.Routes, nil
+		}
 
 		err := commonT.Execute(&buf, networkFileVariables{
 			Type:          "wireguard",
@@ -2102,6 +2412,7 @@ func generateNetworkFileContents(ctx context.Context, networkCfg api.SystemNetwo
 			DefaultRoutes: defaultRoutes,
 			RouteTable:    wireguardBaseTable + i,
 			RulePriority:  wireguardBaseRulePriority + 2*i,
+			VRF:           wg.VRF,
 		})
 		if err != nil {
 			return nil, err
@@ -2118,12 +2429,55 @@ func generateNetworkFileContents(ctx context.Context, networkCfg api.SystemNetwo
 		buf.Reset()
 		_, _ = buf.WriteString("[Match]\nName=" + loopback.Name + "\n\n[Link]\nRequiredForOnline=no\n\n[Network]\nLinkLocalAddressing=no\nConfigureWithoutCarrier=yes\n")
 
+		if loopback.VRF != "" {
+			_, _ = buf.WriteString("VRF=" + loopback.VRF + "\n")
+		}
+
 		for _, address := range loopback.Addresses {
-			_, _ = buf.WriteString("Address=" + address + "\n")
+			if loopback.VRF == "" {
+				_, _ = buf.WriteString("Address=" + address + "\n")
+
+				continue
+			}
+
+			// Don't add prefix routes for host addresses in a VRF: the prefix route and the local
+			// route share the VRF's table, and the kernel then deletes the IPv6 local route when
+			// systemd-networkd re-applies an existing address (such as after a restart).
+			_, _ = buf.WriteString("\n[Address]\nAddress=" + address + "\nAddPrefixRoute=no\n")
 		}
 
 		ret = append(ret, networkdConfigFile{
 			Name:     "24-" + loopback.Name + ".network",
+			Contents: buf.String(),
+		})
+	}
+
+	// Create a network for each VRF device to bring it up. Addresses for the VRF go on loopbacks in the VRF.
+	for _, v := range networkCfg.VRFs {
+		ret = append(ret, networkdConfigFile{
+			Name:     fmt.Sprintf("25-%s.network", v.Name),
+			Contents: vrfNetworkFileContents(v, networkCfg.VRFs),
+		})
+	}
+
+	// Create network for the VXLAN bridge and its VXLAN port, which maps its VLANs to VNIs (VLANTunnel). Learning
+	// on the port moves the MAC of a migrated instance off its old port.
+	if networkCfg.VXLANBridge() != "" {
+		bridge := networkCfg.VXLANBridge()
+
+		buf.Reset()
+		_, _ = buf.WriteString("[Match]\nName=" + bridge + "\n\n[Link]\nRequiredForOnline=no\n\n[Network]\nLinkLocalAddressing=no\nConfigureWithoutCarrier=yes\n")
+
+		ret = append(ret, networkdConfigFile{
+			Name:     fmt.Sprintf("26-%s.network", bridge),
+			Contents: buf.String(),
+		})
+
+		buf.Reset()
+		_, _ = buf.WriteString("[Match]\nName=" + vxlanDeviceName(bridge) + "\n\n[Link]\nRequiredForOnline=no\n\n[Network]\nBridge=" + bridge + "\nLinkLocalAddressing=no\nConfigureWithoutCarrier=yes\n\n[Bridge]\nLearning=yes\nVLANTunnel=yes\n")
+
+		ret = append(ret, networkdConfigFile{
+			Name:     fmt.Sprintf("26-%s.network", vxlanDeviceName(bridge)),
 			Contents: buf.String(),
 		})
 	}
@@ -2133,6 +2487,11 @@ func generateNetworkFileContents(ctx context.Context, networkCfg api.SystemNetwo
 
 // wireguardBaseTable is the routing table and firewall mark of the first WireGuard interface.
 const wireguardBaseTable = 51820
+
+// vxlanDeviceName returns the name of the VXLAN device attached to the VXLAN bridge.
+func vxlanDeviceName(name string) string {
+	return "_x" + name
+}
 
 // wireguardBaseRulePriority is the priority of the first WireGuard routing policy rule, ahead of the main table.
 const wireguardBaseRulePriority = 30000
@@ -2337,6 +2696,29 @@ func cleanupStaleDevices(ctx context.Context, oldCfg *api.SystemNetworkConfig, n
 	for _, loopback := range oldCfg.Loopbacks {
 		if !slices.ContainsFunc(newCfg.Loopbacks, func(l api.SystemNetworkLoopback) bool { return l.Name == loopback.Name }) {
 			deleteInterfaces = append(deleteInterfaces, loopback.Name)
+		}
+	}
+
+	// Check for changed/deleted VRFs. Their members get enslaved again when networkd restarts,
+	// but devices not managed by IncusOS (such as Incus routed NICs) are left out of the VRF.
+	for _, oldVRF := range oldCfg.VRFs {
+		if !slices.ContainsFunc(newCfg.VRFs, func(v api.SystemNetworkVRF) bool {
+			return v.Name == oldVRF.Name && v.Table == oldVRF.Table
+		}) {
+			deleteInterfaces = append(deleteInterfaces, oldVRF.Name)
+		}
+	}
+
+	// Check for a changed/deleted VXLAN bridge. networkd can't change the address or port of an existing VXLAN
+	// device, while the bridge is kept so that attached instances stay connected.
+	oldBridge := oldCfg.VXLANBridge()
+	newBridge := newCfg.VXLANBridge()
+
+	if oldBridge != "" {
+		if newBridge != oldBridge {
+			deleteInterfaces = append(deleteInterfaces, vxlanDeviceName(oldBridge), oldBridge)
+		} else if newCfg.VTEP.Local != oldCfg.VTEP.Local || newCfg.VXLANPort() != oldCfg.VXLANPort() {
+			deleteInterfaces = append(deleteInterfaces, vxlanDeviceName(oldBridge))
 		}
 	}
 

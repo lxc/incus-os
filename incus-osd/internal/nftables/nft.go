@@ -4,6 +4,9 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"net/netip"
+	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -22,6 +25,12 @@ func SetupChains(ctx context.Context) error {
 
 	// Ensure we have an input filtering chain.
 	_, err = subprocess.RunCommandContext(ctx, "nft", "add", "chain", "inet", "incus-osd", "input", "{ type filter hook input priority 0 ; policy accept ; }")
+	if err != nil {
+		return err
+	}
+
+	// Ensure we have a VXLAN filtering chain, ahead of the input chain and its user rules.
+	_, err = subprocess.RunCommandContext(ctx, "nft", "add", "chain", "inet", "incus-osd", "vxlan-underlay", "{ type filter hook input priority -10 ; policy accept ; }")
 	if err != nil {
 		return err
 	}
@@ -97,6 +106,10 @@ func ApplyNotrackFilters(ctx context.Context, networkCfg *api.SystemNetworkConfi
 		ifaces = append(ifaces, "_i"+strings.ToLower(strings.ReplaceAll(hwaddr, ":", "")), "_b"+iface.Name)
 	}
 
+	if networkCfg.VXLANBridge() != "" {
+		ifaces = append(ifaces, "_x"+networkCfg.VXLANBridge())
+	}
+
 	if len(ifaces) == 0 {
 		return nil
 	}
@@ -158,8 +171,20 @@ func ApplyForwardFilters(ctx context.Context, networkCfg *api.SystemNetworkConfi
 		return err
 	}
 
+	for _, rule := range forwardRules(networkCfg) {
+		_, err = subprocess.RunCommandContext(ctx, "nft", append([]string{"add", "rule", "inet", "incus-osd", "forward"}, rule...)...)
+		if err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// forwardRules returns the rules of the forward chain.
+func forwardRules(networkCfg *api.SystemNetworkConfig) [][]string {
 	// Get the list of layer 3 interfaces managed by IncusOS.
-	ifaces := []string{}
+	ifaces := make([]string, 0, len(networkCfg.Interfaces)+len(networkCfg.Bonds)+len(networkCfg.VLANs)+len(networkCfg.Wireguard))
 
 	for _, iface := range networkCfg.Interfaces {
 		ifaces = append(ifaces, "_v"+iface.Name)
@@ -183,13 +208,14 @@ func ApplyForwardFilters(ctx context.Context, networkCfg *api.SystemNetworkConfi
 
 	// Drop any traffic being routed from one IncusOS-managed interface to another.
 	set := "{" + strings.Join(ifaces, ",") + "}"
+	rules := [][]string{{"iifname", set, "oifname", set, "drop"}}
 
-	_, err = subprocess.RunCommandContext(ctx, "nft", "add", "rule", "inet", "incus-osd", "forward", "iifname", set, "oifname", set, "drop")
-	if err != nil {
-		return err
+	// Traffic received in a VRF has the VRF device as its input interface, the member being the slave input interface.
+	if len(networkCfg.VRFs) > 0 {
+		rules = append(rules, []string{"meta", "sdifname", set, "oifname", set, "drop"})
 	}
 
-	return nil
+	return rules
 }
 
 // ApplyInputFilters applies the input firewall rules.
@@ -206,8 +232,30 @@ func ApplyInputFilters(ctx context.Context, networkCfg *api.SystemNetworkConfig)
 		return err
 	}
 
-	// Apply the filters.
-	applyFirewall := func(iface string, firewallRules []api.SystemNetworkFirewallRule) error {
+	// Allow BGP and BFD (single hop and multihop) when the BIRD application is present.
+	_, birdErr := os.Stat("/usr/sbin/bird")
+
+	rules, err := inputRules(networkCfg, birdErr == nil)
+	if err != nil {
+		return err
+	}
+
+	for _, rule := range rules {
+		_, err = subprocess.RunCommandContext(ctx, "nft", append([]string{"add", "rule", "inet", "incus-osd", "input"}, rule...)...)
+		if err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// inputRules returns the rules of the input chain for the interfaces with firewall rules. With bird,
+// the rules also accept BGP and BFD.
+func inputRules(networkCfg *api.SystemNetworkConfig, bird bool) ([][]string, error) {
+	ret := [][]string{}
+
+	applyFirewall := func(iface string, vrf string, firewallRules []api.SystemNetworkFirewallRule) error {
 		// Baseline rules.
 		rules := [][]string{
 			{"ct", "state", "established,related", "accept"},
@@ -215,6 +263,36 @@ func ApplyInputFilters(ctx context.Context, networkCfg *api.SystemNetworkConfig)
 			{"ip", "protocol", "icmp", "accept"},
 			{"icmp", "type", "{echo-request,destination-unreachable,time-exceeded,parameter-problem}", "accept"},
 			{"icmpv6", "type", "{echo-request,nd-neighbor-solicit,nd-neighbor-advert,nd-router-solicit,nd-router-advert,mld-listener-query}", "accept"},
+		}
+
+		if bird {
+			rules = append(rules,
+				[]string{"tcp", "dport", "179", "accept"},
+				[]string{"udp", "dport", "{3784,3785,4784}", "accept"},
+			)
+		}
+
+		// Allow VXLAN from the configured sources, VXLAN devices only listen in the default VRF.
+		if vrf == "" {
+			port := networkCfg.VXLANPort()
+
+			vxlans := networkCfg.EffectiveVXLANs()
+
+			// With VXLANs managed by Incus, the VTEP's sources apply to all of them.
+			if len(vxlans) == 0 && networkCfg.VTEP != nil && networkCfg.VTEP.Local != "" {
+				vxlans = []api.SystemNetworkVXLAN{{FirewallSources: networkCfg.VTEP.FirewallSources}}
+			}
+
+			for _, vxlan := range vxlans {
+				for _, source := range vxlan.FirewallSources {
+					family := "ip"
+					if strings.Contains(source, ":") {
+						family = "ip6"
+					}
+
+					rules = append(rules, []string{family, "saddr", source, "udp", "dport", strconv.Itoa(port), "accept"})
+				}
+			}
 		}
 
 		// Add the user rules.
@@ -254,12 +332,18 @@ func ApplyInputFilters(ctx context.Context, networkCfg *api.SystemNetworkConfig)
 			rules = append(rules, rule)
 		}
 
-		// Apply the interface rules.
-		args := []string{"add", "rule", "inet", "incus-osd", "input", "iifname", iface}
-		for _, rule := range rules {
-			_, err = subprocess.RunCommandContext(ctx, "nft", append(args, rule...)...)
-			if err != nil {
-				return err
+		// Add the interface rules.
+		matches := [][]string{{"iifname", iface}}
+
+		// Traffic to the host received on a VRF member has the VRF device as its input interface,
+		// except for neighbor discovery.
+		if vrf != "" {
+			matches = append(matches, []string{"iifname", vrf, "meta", "sdifname", iface})
+		}
+
+		for _, match := range matches {
+			for _, rule := range rules {
+				ret = append(ret, append(slices.Clone(match), rule...))
 			}
 		}
 
@@ -271,9 +355,9 @@ func ApplyInputFilters(ctx context.Context, networkCfg *api.SystemNetworkConfig)
 			continue
 		}
 
-		err := applyFirewall("_v"+iface.Name, iface.FirewallRules)
+		err := applyFirewall("_v"+iface.Name, iface.VRF, iface.FirewallRules)
 		if err != nil {
-			return err
+			return nil, err
 		}
 	}
 
@@ -282,9 +366,9 @@ func ApplyInputFilters(ctx context.Context, networkCfg *api.SystemNetworkConfig)
 			continue
 		}
 
-		err := applyFirewall("_v"+iface.Name, iface.FirewallRules)
+		err := applyFirewall("_v"+iface.Name, iface.VRF, iface.FirewallRules)
 		if err != nil {
-			return err
+			return nil, err
 		}
 	}
 
@@ -293,9 +377,9 @@ func ApplyInputFilters(ctx context.Context, networkCfg *api.SystemNetworkConfig)
 			continue
 		}
 
-		err := applyFirewall(iface.Name, iface.FirewallRules)
+		err := applyFirewall(iface.Name, iface.VRF, iface.FirewallRules)
 		if err != nil {
-			return err
+			return nil, err
 		}
 	}
 
@@ -304,11 +388,177 @@ func ApplyInputFilters(ctx context.Context, networkCfg *api.SystemNetworkConfig)
 			continue
 		}
 
-		err := applyFirewall(iface.Name, iface.FirewallRules)
+		err := applyFirewall(iface.Name, iface.VRF, iface.FirewallRules)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	return ret, nil
+}
+
+// ApplyVXLANFilters keeps VXLAN traffic on the underlay when the host has interfaces with the underlay role.
+func ApplyVXLANFilters(ctx context.Context, networkCfg *api.SystemNetworkConfig) error {
+	// Make sure we have the expected chains.
+	err := SetupChains(ctx)
+	if err != nil {
+		return err
+	}
+
+	// Empty the chain.
+	_, err = subprocess.RunCommandContext(ctx, "nft", "flush", "chain", "inet", "incus-osd", "vxlan-underlay")
+	if err != nil {
+		return err
+	}
+
+	for _, rule := range vxlanRules(networkCfg) {
+		_, err = subprocess.RunCommandContext(ctx, "nft", append([]string{"add", "rule", "inet", "incus-osd", "vxlan-underlay"}, rule...)...)
 		if err != nil {
 			return err
 		}
 	}
 
 	return nil
+}
+
+// vxlanRules returns the rules of the vxlan-underlay chain. With underlay interfaces, VXLAN traffic is dropped unless it
+// arrives on one of them, from the firewall sources of the VXLAN and, for single VNI bridges, with a configured VNI.
+// The input hook runs after IPv4 reassembly, so the VNI of a fragmented packet is checked too. IPv6 fragments
+// aren't reassembled yet at that point and VXLAN must not be fragmented, so they are dropped.
+//
+// The VNI is matched as raw payload (vxlanVNI), as the "vxlan vni" expression of nftables doesn't match received
+// packets in the input hook.
+func vxlanRules(networkCfg *api.SystemNetworkConfig) [][]string {
+	underlay := []string{}
+
+	for _, iface := range networkCfg.Interfaces {
+		if slices.Contains(iface.Roles, api.SystemNetworkInterfaceRoleUnderlay) {
+			underlay = append(underlay, "_v"+iface.Name)
+		}
+	}
+
+	for _, iface := range networkCfg.Bonds {
+		if slices.Contains(iface.Roles, api.SystemNetworkInterfaceRoleUnderlay) {
+			underlay = append(underlay, "_v"+iface.Name)
+		}
+	}
+
+	for _, iface := range networkCfg.VLANs {
+		if slices.Contains(iface.Roles, api.SystemNetworkInterfaceRoleUnderlay) {
+			underlay = append(underlay, iface.Name)
+		}
+	}
+
+	for _, iface := range networkCfg.Wireguard {
+		if slices.Contains(iface.Roles, api.SystemNetworkInterfaceRoleUnderlay) {
+			underlay = append(underlay, iface.Name)
+		}
+	}
+
+	vxlans := networkCfg.EffectiveVXLANs()
+	incusVXLANs := len(vxlans) == 0 && networkCfg.VTEP != nil && networkCfg.VTEP.Local != ""
+
+	if len(underlay) == 0 || (len(vxlans) == 0 && !incusVXLANs) {
+		return nil
+	}
+
+	local := networkCfg.VTEP.Local
+	port := strconv.Itoa(networkCfg.VXLANPort())
+
+	family := "ip"
+	if strings.Contains(local, ":") {
+		family = "ip6"
+	}
+
+	rules := [][]string{
+		{"udp", "dport", port, "iifname", "!=", nftSet(underlay), "counter", "drop"},
+		{"meta", "nfproto", "ipv6", "exthdr", "frag", "exists", "udp", "dport", port, "counter", "drop"},
+	}
+
+	// With VXLANs managed by Incus, the VNIs aren't known here: the VXLAN device's VNI filter drops unknown ones,
+	// and the VTEP's sources apply to all.
+	if incusVXLANs {
+		sources := sourcePrefixes(networkCfg.VTEP.FirewallSources, family == "ip6")
+		if len(sources) == 0 {
+			return append(rules, []string{family, "daddr", local, "udp", "dport", port, "counter", "drop"})
+		}
+
+		return append(rules, []string{family, "daddr", local, "udp", "dport", port, family, "saddr", "!=", nftSet(sources), "counter", "drop"})
+	}
+
+	// The single VXLAN device listens on the VTEP's address and port for all VNIs.
+	vnis := make([]string, 0, len(vxlans))
+
+	for _, vxlan := range vxlans {
+		vni := strconv.Itoa(vxlan.VNI)
+		vnis = append(vnis, vni)
+		match := []string{family, "daddr", local, "udp", "dport", port, vxlanVNI, vni}
+
+		if len(vxlan.FirewallSources) == 0 {
+			continue
+		}
+
+		sources := sourcePrefixes(vxlan.FirewallSources, family == "ip6")
+		if len(sources) == 0 {
+			rules = append(rules, append(match, "counter", "drop"))
+
+			continue
+		}
+
+		rules = append(rules, append(match, family, "saddr", "!=", nftSet(sources), "counter", "drop"))
+	}
+
+	rules = append(rules, []string{family, "daddr", local, "udp", "dport", port, vxlanVNI, "!=", nftSet(vnis), "counter", "drop"})
+
+	return rules
+}
+
+// vxlanVNI matches the 24 bit VNI of a VXLAN packet, after the 8 bytes of UDP header and the 4 bytes of VXLAN flags.
+const vxlanVNI = "@th,96,24"
+
+// sourcePrefixes returns the sources of one address family as prefixes, leaving out those within another source,
+// as nftables refuses overlapping intervals in a set.
+func sourcePrefixes(sources []string, ipv6 bool) []string {
+	prefixes := []netip.Prefix{}
+
+	for _, source := range sources {
+		prefix, err := netip.ParsePrefix(source)
+		if err != nil {
+			addr, err := netip.ParseAddr(source)
+			if err != nil {
+				continue
+			}
+
+			prefix = netip.PrefixFrom(addr, addr.BitLen())
+		}
+
+		if prefix.Addr().Is6() != ipv6 {
+			continue
+		}
+
+		prefixes = append(prefixes, prefix.Masked())
+	}
+
+	ret := []string{}
+
+	for i, prefix := range prefixes {
+		covered := slices.ContainsFunc(prefixes[:i], func(other netip.Prefix) bool {
+			return other.Bits() <= prefix.Bits() && other.Contains(prefix.Addr())
+		})
+
+		covered = covered || slices.ContainsFunc(prefixes[i+1:], func(other netip.Prefix) bool {
+			return other.Bits() < prefix.Bits() && other.Contains(prefix.Addr())
+		})
+
+		if !covered {
+			ret = append(ret, prefix.String())
+		}
+	}
+
+	return ret
+}
+
+// nftSet returns an anonymous nftables set of the given elements.
+func nftSet(elements []string) string {
+	return "{" + strings.Join(elements, ",") + "}"
 }

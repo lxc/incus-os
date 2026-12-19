@@ -5,7 +5,9 @@ Asus
 authenticode
 autonegotiation
 backend
+BFD
 BGP
+BIRD
 BMC
 BYOSOFT
 CAs
@@ -21,6 +23,7 @@ cron
 CSM
 customizations
 customizer
+CZ
 datastore
 db
 dbx
@@ -30,11 +33,14 @@ decrypted
 Dedibox
 DELL
 DHCP
+distinguisher
 DNS
 ECDSA
+ECMP
 EFI
 EOF
 ESXi
+EVPN
 FAT
 fibre
 formatters
@@ -56,6 +62,7 @@ Huawei
 HTTPS
 hugepages
 iKVM
+ICMP
 IMG
 Incus
 IncusOS
@@ -92,6 +99,7 @@ Mbps
 MOK
 MTU
 multicast
+multihop
 multipath
 Multipath
 NAA
@@ -99,6 +107,7 @@ NAT'ed
 NetBird
 NetBird's
 networkctl
+NIC
 NICs
 NQN
 NTP
@@ -149,6 +158,7 @@ SSD
 struct
 structs
 subnet
+subnets
 SuperMicro
 symlink
 symlinks
@@ -180,9 +190,18 @@ VirtualBox
 VLAN
 VLANs
 VMware
+VNI
+VNIs
 VPN
+VRF
+VRFs
 VXLAN
 vSphere
+vSwitch
+VTEP
+vtep
+VTEPs
+VXLANs
 WireGuard
 WWN
 Xen
@@ -197,3 +216,5 @@ loopback
 namespace
 routable
 uplink
+NIC
+loopbacks

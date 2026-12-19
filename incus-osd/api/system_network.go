@@ -17,6 +17,9 @@ const (
 
 	// SystemNetworkInterfaceRoleStorage represents the "storage" role.
 	SystemNetworkInterfaceRoleStorage = "storage"
+
+	// SystemNetworkInterfaceRoleUnderlay represents the "underlay" role, for the network that carries VXLAN traffic.
+	SystemNetworkInterfaceRoleUnderlay = "underlay"
 )
 
 // SystemNetwork defines a struct to hold the three types of supported network configuration.
@@ -44,6 +47,11 @@ type SystemNetworkConfig struct {
 	// initial update checks may fail due to being unable to resolve hostnames.
 	IgnoreServiceChecks bool `json:"ignore_service_checks,omitempty" yaml:"ignore_service_checks,omitempty"`
 
+	// If true, the host routes traffic for its instances, as when it announces routed
+	// instance addresses with BGP. This turns on IPv4 and IPv6 forwarding, loose reverse
+	// path filtering and layer 4 ECMP hashing. Turning it off again requires a reboot.
+	Routing bool `json:"routing,omitempty" yaml:"routing,omitempty"`
+
 	DNS   *SystemNetworkDNS   `json:"dns,omitempty"   yaml:"dns,omitempty"`
 	Time  *SystemNetworkTime  `json:"time,omitempty"  yaml:"time,omitempty"`
 	Proxy *SystemNetworkProxy `json:"proxy,omitempty" yaml:"proxy,omitempty"`
@@ -53,6 +61,45 @@ type SystemNetworkConfig struct {
 	VLANs      []SystemNetworkVLAN      `json:"vlans,omitempty"      yaml:"vlans,omitempty"`
 	Wireguard  []SystemNetworkWireguard `json:"wireguard,omitempty"  yaml:"wireguard,omitempty"`
 	Loopbacks  []SystemNetworkLoopback  `json:"loopbacks,omitempty"  yaml:"loopbacks,omitempty"`
+	VRFs       []SystemNetworkVRF       `json:"vrfs,omitempty"       yaml:"vrfs,omitempty"`
+	VTEP       *SystemNetworkVTEP       `json:"vtep,omitempty"       yaml:"vtep,omitempty"`
+	VXLANs     []SystemNetworkVXLAN     `json:"vxlans,omitempty"     yaml:"vxlans,omitempty"`
+}
+
+// SystemNetworkVTEP contains the local VXLAN tunnel endpoint (VTEP): one VLAN-aware bridge with a single VXLAN
+// device that carries all VXLANs, each as a VLAN mapped to its VNI.
+type SystemNetworkVTEP struct {
+	// Name of the VLAN-aware bridge that instances attach to, with the VLAN of their VXLAN.
+	Bridge string `json:"bridge" yaml:"bridge"`
+
+	// Addresses or subnets allowed to send VXLAN traffic, for VXLANs without their own.
+	FirewallSources []string `json:"firewall_sources,omitempty" yaml:"firewall_sources,omitempty"`
+
+	// Local VTEP address, one of the host's static addresses.
+	Local string `json:"local" yaml:"local"`
+
+	// MTU of the bridge and its VXLAN device.
+	MTU int `json:"mtu,omitempty" yaml:"mtu,omitempty"`
+
+	// UDP port, 4789 if not set.
+	Port int `json:"port,omitempty" yaml:"port,omitempty"`
+}
+
+// SystemNetworkVXLAN contains a VXLAN: a VLAN of the VTEP's bridge mapped to a VNI, whose forwarding entries are
+// managed by a routing daemon, such as BIRD with BGP EVPN.
+type SystemNetworkVXLAN struct {
+	// Addresses or subnets allowed to send VXLAN traffic with this VNI. When the host has underlay interfaces, the
+	// VXLAN only accepts traffic from them. Defaults to the ones of the VTEP.
+	FirewallSources []string `json:"firewall_sources,omitempty" yaml:"firewall_sources,omitempty"`
+
+	Name string `json:"name" yaml:"name"`
+
+	// VLAN of the VXLAN on the VTEP's bridge. Instances attach to that bridge with this VLAN, so it must be the same
+	// on all hosts they move between.
+	VLAN int `json:"vlan" yaml:"vlan"`
+
+	// VXLAN network identifier.
+	VNI int `json:"vni" yaml:"vni"`
 }
 
 // SystemNetworkLoopback contains information about a loopback interface, a dummy interface whose
@@ -61,6 +108,7 @@ type SystemNetworkLoopback struct {
 	Addresses []string                  `json:"addresses,omitempty" yaml:"addresses,omitempty"`
 	DNS       *SystemNetworkLoopbackDNS `json:"dns,omitempty"       yaml:"dns,omitempty"`
 	Name      string                    `json:"name"                yaml:"name"`
+	VRF       string                    `json:"vrf,omitempty"       yaml:"vrf,omitempty"`
 }
 
 // SystemNetworkLoopbackDNS contains the DNS configuration of a loopback interface. It applies to
@@ -68,6 +116,36 @@ type SystemNetworkLoopback struct {
 type SystemNetworkLoopbackDNS struct {
 	Nameservers   []string `json:"nameservers,omitempty"    yaml:"nameservers,omitempty"`
 	SearchDomains []string `json:"search_domains,omitempty" yaml:"search_domains,omitempty"`
+}
+
+// SystemNetworkVRF contains information about a VRF (virtual routing and forwarding) device.
+type SystemNetworkVRF struct {
+	Name string `json:"name" yaml:"name"`
+
+	// Routing table used by the VRF.
+	Table int `json:"table" yaml:"table"`
+
+	// Routes in the table of the VRF that don't belong to a member, such as blackhole routes or route leaks.
+	Routes []SystemNetworkVRFRoute `json:"routes,omitempty" yaml:"routes,omitempty"`
+
+	// Destinations in the VRF that the default VRF routes into the VRF.
+	DefaultVRFRoutes []string `json:"default_vrf_routes,omitempty" yaml:"default_vrf_routes,omitempty"`
+}
+
+// SystemNetworkVRFDefault is the name that VRF routes use for the default VRF.
+const SystemNetworkVRFDefault = "default"
+
+// SystemNetworkVRFRoute contains information about a route in the table of a VRF.
+type SystemNetworkVRFRoute struct {
+	// Destination of the route.
+	To string `json:"to" yaml:"to"`
+
+	// Type of the route: "blackhole", "unreachable" or "prohibit". Can't be used together with VRF.
+	Type string `json:"type,omitempty" yaml:"type,omitempty"`
+
+	// VRF in which the lookup of the destination continues, or "default" for the default VRF. Can't be
+	// used together with Type.
+	VRF string `json:"vrf,omitempty" yaml:"vrf,omitempty"`
 }
 
 // SystemNetworkInterface contains information about a network interface.
@@ -86,6 +164,7 @@ type SystemNetworkInterface struct {
 	Routes            []SystemNetworkRoute        `json:"routes,omitempty"              yaml:"routes,omitempty"`
 	StrictHwaddr      bool                        `json:"strict_hwaddr,omitempty"       yaml:"strict_hwaddr,omitempty"`
 	VLANTags          []int                       `json:"vlan_tags,omitempty"           yaml:"vlan_tags,omitempty"`
+	VRF               string                      `json:"vrf,omitempty"                 yaml:"vrf,omitempty"`
 }
 
 // SystemNetworkBond contains information about a network bond.
@@ -106,6 +185,7 @@ type SystemNetworkBond struct {
 	Roles             []string                    `json:"roles,omitempty"               yaml:"roles,omitempty"`
 	Routes            []SystemNetworkRoute        `json:"routes,omitempty"              yaml:"routes,omitempty"`
 	VLANTags          []int                       `json:"vlan_tags,omitempty"           yaml:"vlan_tags,omitempty"`
+	VRF               string                      `json:"vrf,omitempty"                 yaml:"vrf,omitempty"`
 }
 
 // SystemNetworkBondOptions contains link monitoring and tuning options for a network bond.
@@ -130,6 +210,7 @@ type SystemNetworkVLAN struct {
 	RequiredForOnline string                      `json:"required_for_online,omitempty" yaml:"required_for_online,omitempty"`
 	Roles             []string                    `json:"roles,omitempty"               yaml:"roles,omitempty"`
 	Routes            []SystemNetworkRoute        `json:"routes,omitempty"              yaml:"routes,omitempty"`
+	VRF               string                      `json:"vrf,omitempty"                 yaml:"vrf,omitempty"`
 }
 
 // SystemNetworkBridge contains configuration for the bridge that is automatically created on top of an interface or bond.
@@ -179,6 +260,7 @@ type SystemNetworkWireguard struct {
 	RequiredForOnline string                       `json:"required_for_online,omitempty" yaml:"required_for_online,omitempty"`
 	Roles             []string                     `json:"roles,omitempty"               yaml:"roles,omitempty"`
 	Routes            []SystemNetworkRoute         `json:"routes,omitempty"              yaml:"routes,omitempty"`
+	VRF               string                       `json:"vrf,omitempty"                 yaml:"vrf,omitempty"`
 }
 
 // SystemNetworkWireguardPeer defines wireguard peer.
@@ -373,4 +455,37 @@ type SystemNetworkWireguardPeerState struct {
 	PersistentKeepalive string                      `json:"persistent_keepalive,omitempty" yaml:"persistent_keepalive,omitempty"`
 	PublicKey           string                      `json:"public_key"                     yaml:"public_key"`
 	Stats               SystemNetworkInterfaceStats `json:"stats"                          yaml:"stats"`
+}
+
+// VXLANBridge returns the VTEP's bridge when there are VXLANs, or an empty string.
+func (c *SystemNetworkConfig) VXLANBridge() string {
+	if c.VTEP == nil || len(c.VXLANs) == 0 {
+		return ""
+	}
+
+	return c.VTEP.Bridge
+}
+
+// VXLANPort returns the UDP port of the VTEP.
+func (c *SystemNetworkConfig) VXLANPort() int {
+	if c.VTEP == nil || c.VTEP.Port == 0 {
+		return 4789
+	}
+
+	return c.VTEP.Port
+}
+
+// EffectiveVXLANs returns the VXLANs with the firewall sources of the VTEP for those without their own.
+func (c *SystemNetworkConfig) EffectiveVXLANs() []SystemNetworkVXLAN {
+	ret := make([]SystemNetworkVXLAN, 0, len(c.VXLANs))
+
+	for _, vxlan := range c.VXLANs {
+		if c.VTEP != nil && len(vxlan.FirewallSources) == 0 {
+			vxlan.FirewallSources = c.VTEP.FirewallSources
+		}
+
+		ret = append(ret, vxlan)
+	}
+
+	return ret
 }

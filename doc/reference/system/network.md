@@ -22,6 +22,7 @@ Each interface, bond, VLAN or WireGuard can be assigned one or more _roles_, whi
 * `instances`: The device should be made available for use by Incus containers or virtual machines
 * `management`: The device is used for management
 * `storage`: The device is used for network-attached storage connectivity
+* `underlay`: The device carries VXLAN traffic (see [VXLANs](#vxlans))
 
 IncusOS will automatically assign the `cluster` and `management` roles to all interfaces if no roles have been manually configured.
 If only the `management` role has been assigned, then the `cluster` role will automatically be assigned to the same interfaces.
@@ -48,6 +49,8 @@ The following top-level network configuration options can be set:
 
 * `ignore_service_checks`: If true, don't wait for DNS and NTP to be configured and available; most systems shouldn't need to set this.
 
+* `routing`: If true, the system routes traffic for its instances, for example when it announces routed instance addresses with BGP. See [Routing](#routing).
+
 * `interfaces`: Zero or more interfaces that should be configured for the system.
 
 * `bonds`: Zero or more bonds that should be configured for the system.
@@ -56,7 +59,14 @@ The following top-level network configuration options can be set:
 
 * `wireguard`: Zero or more WireGuard interfaces that should be configured for the system.
 
-* `loopbacks`: Zero or more loopback interfaces, each with a name, `/32` and `/128` addresses and optional DNS settings.
+* `loopbacks`: Zero or more loopback interfaces, each with a name, `/32` and `/128` addresses, optional DNS settings and optionally a VRF.
+
+* `vrfs`: Zero or more VRFs (virtual routing and forwarding) that should be configured for the system.
+
+* `vtep`: Optionally, the local VXLAN tunnel endpoint and its bridge, needed for `vxlans`.
+
+* `vxlans`: Zero or more VXLANs (VLANs of the `vtep` bridge mapped to VNIs) whose forwarding is controlled by a routing
+  daemon, for example BGP EVPN.
 
 * `dns`: Optionally, configure custom DNS information for the system.
 
@@ -140,6 +150,160 @@ When announcing itself, IncusOS sends its host name as the system name and the n
 
 The neighbors seen on each interface and bond member are listed under `lldp` in the network state (`incus admin os system network show`), with the neighbor's system name and description, chassis and port IDs, port description, capabilities and port VLAN ID. They are also shown on the console, which helps find out which switch port a server is cabled to.
 
+### VRFs
+
+A VRF is a separate routing table with its own set of interfaces. Each entry of `vrfs` consists of:
+
+* `name`: The name of the VRF device.
+
+* `table`: The routing table of the VRF. Tables 253, 254 and 255 are reserved, as are the tables used for WireGuard default routes (starting at 51820).
+
+* `routes`: Zero or more routes in the table of the VRF that don't belong to a member (see [VRF routes](#vrf-routes)).
+
+* `default_vrf_routes`: Zero or more destinations, such as `10.255.1.0/24`, that the default VRF routes into the VRF.
+
+The name `default` is reserved for the default VRF.
+
+Interfaces, bonds, VLANs, WireGuard interfaces and loopbacks are put into a VRF by setting their `vrf` option to the name of the VRF. Their addresses and routes then belong to the VRF and its table.
+A VLAN doesn't have to be in the same VRF as its parent.
+
+A loopback in a VRF gives the VRF stable addresses, for example to announce them with BGP in the VRF.
+Each VRF has its own address space, so a loopback in a VRF can use the same addresses as a loopback in a different VRF.
+
+A WireGuard interface in a VRF connects the VRF to the peers through the tunnel. Only the tunnel side is in the VRF.
+The encrypted traffic to the peers, with the endpoints and the listen port, stays in the default VRF.
+
+Traffic received in a VRF can't reach the default VRF. Each VRF table gets an unreachable default route with the highest metric, so a lookup in a VRF never continues with the main table.
+While VRFs exist, IncusOS also looks up the local table right after the VRF tables (priority 1001 instead of 0), so the addresses of the default VRF aren't local to traffic in a VRF.
+
+Interfaces with the `management`, `cluster` or `underlay` role can't be in a VRF, as the services of IncusOS itself and the VXLAN devices only run in the default VRF.
+Interfaces in a VRF also aren't picked when IncusOS automatically assigns the `management` role.
+
+Incus routed NICs can be put into a VRF with their `vrf` option. Unless `ipv4.host_tables` and `ipv6.host_tables` are set to the table of the VRF, Incus also adds the host routes of the NIC to the main table.
+When a VRF is removed or its table changed, IncusOS recreates the VRF device and Incus NICs have to be restarted to join it again.
+
+#### VRF routes
+
+Each entry of `routes` consists of:
+
+* `to`: The destination of the route, a network address with its prefix length, such as `10.20.0.0/16`.
+
+* `type`: `blackhole`, `unreachable` or `prohibit`. The VRF drops the traffic to the destination. A `blackhole` route drops it silently, the other types send an ICMP error. Use such a route, for example, to give BGP an aggregate to announce from the VRF.
+
+* `vrf`: The VRF in which the lookup of the destination continues, or `default` for the default VRF. This leaks the destination from that VRF into this VRF.
+
+A route has either a `type` or a `vrf`.
+
+A route leak only works in one direction. For the return traffic, add a route with the source addresses to the other VRF. For the default VRF, add the source addresses to `default_vrf_routes`.
+
+In the table of the VRF, a route to the default VRF is a `throw` route. The lookup then continues as in the default VRF, with the main table. A more specific route of the VRF still has priority.
+A route to another VRF goes through the device of the other VRF. The kernel then looks up the destination again in the table of the other VRF.
+
+The firewall of IncusOS drops traffic routed from one IncusOS interface to another, also between VRFs. A route leak is thus for the traffic of IncusOS itself in a VRF, such as BGP, and for Incus instances, such as routed NICs in a VRF.
+
+#### VRFs and OVN
+
+OVN doesn't use the VRFs of IncusOS. It does its own routing in Open vSwitch. Keep these limits in mind:
+
+* The bridge of an OVN uplink network works at layer 2. If its interface is in a VRF, only the addresses of IncusOS itself on that interface are in the VRF. OVN routers and instances on the bridge aren't affected.
+
+* Keep the OVN tunnel address (`tunnel_address` of the OVN service) and the network that carries the tunnels in the default VRF. Open vSwitch selects the outgoing interface of the tunnels from the main routing table.
+
+* The BGP server of Incus (`core.bgp_address`) runs in the default VRF. The BGP peers of an OVN uplink network must be reachable in the default VRF.
+
+* OVN can also create VRFs itself for its dynamic routing. These VRFs aren't part of the IncusOS configuration. Don't use their routing tables for IncusOS VRFs.
+
+### VXLANs
+
+A VXLAN connects Incus instances on different hosts in the same layer 2 network over a routed network. IncusOS only
+creates the devices. Which remote hosts and MAC addresses belong to a VXLAN network identifier (VNI) is left to a routing
+daemon, such as BGP EVPN in the `bird` application.
+
+Like on a Linux based switch, a single VXLAN device on one VLAN-aware bridge carries all VXLANs: each VXLAN is a VLAN of
+that bridge, mapped to its VNI. `vtep` holds that local VXLAN tunnel endpoint (VTEP) and its bridge, so a VXLAN only
+needs a name, a VNI and a VLAN:
+
+```yaml
+vtep:
+  bridge: evpn
+  local: 10.255.0.11
+  mtu: 1450
+  firewall_sources:
+    - 10.255.0.0/24
+vxlans:
+  - name: blue
+    vni: 10100
+    vlan: 100
+  - name: red
+    vni: 10200
+    vlan: 200
+```
+
+`vtep` consists of:
+
+* `bridge`: The name of the VLAN-aware bridge that instances attach to.
+
+* `local`: The local VTEP address. It must be a static address of the host outside of a VRF, usually the address of a
+  loopback in the default VRF that the routing daemon announces.
+
+* `port`: Optionally, the UDP port (defaults to 4789, the port switches use).
+
+* `mtu`: Optionally, the MTU of the bridge and its VXLAN device. It must leave room for the 50 bytes of VXLAN
+  encapsulation (70 bytes over IPv6) within the MTU of the routed network.
+
+* `firewall_sources`: Optionally, addresses or subnets allowed to send VXLAN traffic, usually the VTEP addresses of the
+  other hosts or the subnet they come from. They apply to interfaces with firewall rules, and to all interfaces when the
+  host has underlay interfaces.
+
+Each entry of `vxlans` consists of:
+
+* `name`: The name of the VXLAN, which the routing daemon uses, for example in its protocol names.
+
+* `vni`: The VXLAN network identifier, used once.
+
+* `vlan`: The VLAN of the VXLAN on the bridge, between 1 and 4094 and used once.
+
+* `firewall_sources`: Optionally, the sources allowed to send VXLAN traffic with this VNI, instead of the ones of
+  `vtep`.
+
+The bridge has VLAN filtering and no default VLAN, so only the VLANs of the VXLANs pass. Its VXLAN device `_x<bridge>`
+has no fixed VNI and maps the VLANs to VNIs, with bridge learning on. The routing daemon sets these mappings: with BIRD,
+the bridge gets a `bridge` protocol with VLAN filtering and each VXLAN an `evpn` protocol with a `vlan 0 { vid <vlan>;
+vni <vni>; }` block, which is VLAN-based service (Ethernet tag 0), as switches use by default:
+
+    protocol bridge { eth { table etab; }; bridge device "evpn"; vlan filtering yes; }
+    protocol evpn blue {
+      eth { table etab; }; evpn { table evpntab; };
+      rd 10.255.0.11:10100; route target (rt, 65000, 10100);
+      encapsulation vxlan { tunnel device "_xevpn"; router address 10.255.0.11; };
+      vlan 0 { vid 100; vni 10100; };
+    }
+
+Incus instances are attached to the bridge with the VLAN of their VXLAN, for example
+`incus config device add c1 eth1 nic nictype=bridged parent=evpn vlan=100`. The VLAN only exists on the host, the
+network carries the VNI, so a VXLAN must have the same `vlan` on every host that instances move between. Otherwise an
+instance lands in another VXLAN after a move, or in none.
+
+A layer 3 VNI (a VXLAN in a VRF) isn't supported yet, as no EVPN protocol would map its VLAN.
+
+When the address or port of `vtep` changes, IncusOS recreates the VXLAN device. The bridge is kept, so instances stay
+attached.
+
+#### Underlay
+
+VXLAN has no authentication: a VXLAN device accepts any packet sent to its address and port. Giving one or more
+interfaces the `underlay` role keeps VXLAN traffic on the network those interfaces are on. IncusOS then drops VXLAN
+traffic that:
+
+* arrives on any other interface, including Incus networks, so instances can't send VXLAN traffic to the host;
+* comes from outside the `firewall_sources` of its VNI, when set;
+* carries a VNI that no VXLAN uses;
+* is fragmented over IPv6. The underlay must have room for the VXLAN encapsulation.
+
+These rules apply before the interface firewall rules and don't depend on them. The `local` address of `vtep` must
+then be on an underlay interface or a loopback in the default VRF. The rules have counters, which
+`nft list chain inet incus-osd vxlan-underlay` shows.
+
 ### `required_for_online` values
 
 Network interfaces, bonds, VLANs, and WireGuard interfaces can optionally be configured with the `required_for_online` option that IncusOS will use to determine when that network device is online. Valid values include `ipv4`, `ipv6`, `both`, `any`, and `no`. If not specified, defaults to `any`. For further details, refer to systemd's [`RequiredFamilyForOnline` networkctl configuration option](https://www.freedesktop.org/software/systemd/man/latest/systemd.network.html#RequiredFamilyForOnline=).
@@ -157,12 +321,17 @@ This is done by setting the `firewall_rules` option to a list of rules, each of 
 
 * `port`: Optional; the destination port to match. Must be set together with `protocol`.
 
-On top of the user provided rules, IncusOS will always allow a subset of basic rules (`icmp`, `icmpv6` and established connections).
+On top of the user provided rules, IncusOS will always allow a subset of basic rules (`icmp`, `icmpv6` and established connections),
+as well as VXLAN traffic from the `firewall_sources` of each VXLAN.
 
 ### Routing
 
 IncusOS never routes traffic between its own interfaces (interfaces, bonds, VLANs and WireGuard).
 Routing to and from other interfaces remains possible, allowing IncusOS to act as a gateway for Incus managed networks as well as run VPN services like Tailscale or NetBird as an exit node or subnet router.
+
+Incus turns on forwarding itself for the networks it manages, but not for `routed` NICs without a `parent`, whose traffic the system routes between its uplink interfaces and the instances.
+For such a host, set `routing` to true. This turns on IPv4 and IPv6 forwarding, loose reverse path filtering, as ECMP over several uplink interfaces is asymmetric, and layer 4 (5-tuple) ECMP hashing.
+Setting `routing` back to false takes effect after a reboot.
 
 ### Examples
 
@@ -295,6 +464,65 @@ config:
 Use this when the interfaces that reach the name servers have no routable address, for example interfaces that only have IPv6 link-local addresses for BGP.
 `systemd-resolved` doesn't use the name servers of such an interface.
 The name servers must be IP addresses. When `dns_over_tls` is true in `dns`, it also applies to them.
+
+Set the `vrf` option of a loopback to put it into a VRF.
+
+To route traffic for instances with `routed` NICs on such a host, also set `routing: true`.
+
+#### VRF
+
+Keep a fabric uplink in the default VRF, and put a VLAN on it, a second uplink and a loopback into the `cust` VRF:
+
+```yaml
+config:
+  vrfs:
+  - name: "cust"
+    table: 100
+
+  loopbacks:
+  - name: "cust-lo"
+    vrf: "cust"
+    addresses:
+    - "10.255.1.11/32"
+    - "2001:db8:c0::11/128"
+
+  interfaces:
+  - name: "uplink0"
+    hwaddr: "enp5s0"
+    addresses:
+    - "10.1.0.1/31"
+  - name: "uplink1"
+    hwaddr: "enp6s0"
+    addresses:
+    - "10.1.1.1/31"
+    vrf: "cust"
+
+  vlans:
+  - name: "c0"
+    parent: "uplink0"
+    id: 100
+    addresses:
+    - "10.1.2.1/31"
+    vrf: "cust"
+```
+
+#### Routes in a VRF
+
+Drop the unused part of an aggregate in the `cust` VRF, and let `cust` reach a DNS server in the default VRF. The default VRF routes the replies to the loopback of `cust`:
+
+```yaml
+config:
+  vrfs:
+  - name: "cust"
+    table: 100
+    routes:
+    - to: "10.20.0.0/16"
+      type: "blackhole"
+    - to: "192.0.2.53/32"
+      vrf: "default"
+    default_vrf_routes:
+    - "10.255.1.11/32"
+```
 
 #### Automatic roll back of network configuration
 
@@ -448,6 +676,7 @@ WireGuard interfaces default to an MTU of 1280, the lowest value supported by IP
 For other networks, subtract 60 from the network MTU when peers are reached over IPv4 and 80 when they are reached over IPv6. If some peers may be reached over either, use the IPv6 value.
 
 A default route (`0.0.0.0/0` or `::/0`) can be set on a WireGuard interface to send all traffic through the tunnel. IncusOS then uses policy routing to keep the tunnel's own traffic to its peers on the regular routes, and more specific routes on other interfaces remain in use.
+In a VRF, the default route goes to the table of the VRF and policy routing isn't necessary, as the tunnel's own traffic stays in the default VRF.
 
 #### DNS, NTP, Timezone
 
