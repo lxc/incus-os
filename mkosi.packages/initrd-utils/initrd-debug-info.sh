@@ -17,6 +17,15 @@ while true; do
     done
     sleep 10
 
+    if systemctl is-failed -q initrd-swtpm.service; then
+        for TTY in $TTYS; do
+            echo "\033c$NAME failed to start. Debug information follows." > "$TTY" || true
+            echo "$ journalctl -b 0 -u initrd-swtpm.service" > "$TTY" || true
+            journalctl -b 0 -u initrd-swtpm.service --no-pager > "$TTY" || true
+        done
+        sleep 10
+    fi
+
     for TTY in $TTYS; do
         echo "\033c$NAME failed to start. Debug information follows." > "$TTY" || true
         echo "$ lsblk" > "$TTY" || true

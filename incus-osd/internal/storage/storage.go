@@ -176,6 +176,33 @@ type smartOutput struct {
 			} `json:"raw"`
 		} `json:"table"`
 	} `json:"ata_smart_attributes"`
+	ATADeviceStatistics struct {
+		Pages []struct {
+			Number int `json:"number"`
+			Table  []struct {
+				Offset int  `json:"offset"`
+				Value  *int `json:"value"`
+			} `json:"table"`
+		} `json:"pages"`
+	} `json:"ata_device_statistics"`
+}
+
+// ataEnduranceUsed returns the percentage used endurance indicator from the ATA device statistics.
+func (s *smartOutput) ataEnduranceUsed() (int, bool) {
+	for _, page := range s.ATADeviceStatistics.Pages {
+		// The indicator lives at offset 8 of the solid state device statistics page.
+		if page.Number != 7 {
+			continue
+		}
+
+		for _, entry := range page.Table {
+			if entry.Offset == 8 && entry.Value != nil {
+				return *entry.Value, true
+			}
+		}
+	}
+
+	return 0, false
 }
 
 // status returns the SMART information of the drive, or nil if not supported.
@@ -264,6 +291,14 @@ func (s *smartOutput) status() *api.SystemStorageDriveSMART {
 		if ataAttributes[name] > 0 {
 			smartStatus.UnsafeShutdowns = ataAttributes[name]
 		}
+	}
+
+	// Prefer the standardized endurance indicator, as wear attributes vary by vendor.
+	enduranceUsed, ok := s.ataEnduranceUsed()
+	if ok {
+		smartStatus.PercentageUsed = enduranceUsed
+
+		return smartStatus
 	}
 
 	// The normalized value of the wear attributes is the percentage of life left.
@@ -865,7 +900,7 @@ func GetStorageInfo(ctx context.Context) (api.SystemStorageState, []api.SystemSt
 		// Ignore error here, since smartctl returns non-zero if the device doesn't support SMART, such as a QEMU virtual drive.
 		smart := smartOutput{}
 
-		output, _ := subprocess.RunCommandContext(ctx, "smartctl", "-aj", drive.KName)
+		output, _ := subprocess.RunCommandContext(ctx, "smartctl", "-aj", "-l", "devstat", drive.KName)
 		if output != "" {
 			err = json.Unmarshal([]byte(output), &smart)
 			if err != nil {
@@ -905,6 +940,13 @@ func GetStorageInfo(ctx context.Context) (api.SystemStorageState, []api.SystemSt
 		if strings.HasPrefix(drive.WWN, "0x") {
 			wwn = drive.WWN
 			wwnID = "/dev/disk/by-id/wwn-" + drive.WWN
+
+			// Ignore WWNs claimed by another drive, as happens with enclosures reporting placeholder values.
+			target, err := filepath.EvalSymlinks(wwnID)
+			if err == nil && target != drive.KName && !strings.HasPrefix(target, "/dev/dm-") {
+				wwn = ""
+				wwnID = ""
+			}
 		} else if drive.WWN != "" && strings.HasPrefix(filepath.Base(drive.KName), "nvme") {
 			// NVME devices expose their unique identifier (eui, uuid or nvme) through a by-id symlink.
 			path := "/dev/disk/by-id/nvme-" + drive.WWN
@@ -1316,6 +1358,9 @@ func WipeDrive(ctx context.Context, drive string, secure bool) error {
 				}
 			}
 
+			// Deactivate unused LVM volume groups left behind on the drive.
+			deactivateDriveVolumeGroups(ctx, drive)
+
 			// Refuse to wipe a drive that still has devices stacked on it, such as an active LVM volume group.
 			holders, err := driveHolders(drive)
 			if err != nil {
@@ -1332,6 +1377,30 @@ func WipeDrive(ctx context.Context, drive string, secure bool) error {
 	}
 
 	return errors.New("drive '" + drive + "' doesn't exist")
+}
+
+// deactivateDriveVolumeGroups deactivates the LVM volume groups backed by the given drive, volumes still in use are left alone.
+func deactivateDriveVolumeGroups(ctx context.Context, drive string) {
+	target, err := filepath.EvalSymlinks(drive)
+	if err != nil {
+		return
+	}
+
+	output, err := subprocess.RunCommandContext(ctx, "pvs", "--noheadings", "--separator", ":", "-o", "pv_name,vg_name")
+	if err != nil {
+		return
+	}
+
+	partitionRegex := regexp.MustCompile("^" + regexp.QuoteMeta(target) + "p?[0-9]*$")
+
+	for line := range strings.SplitSeq(output, "\n") {
+		pvName, vgName, ok := strings.Cut(strings.TrimSpace(line), ":")
+		if !ok || vgName == "" || !partitionRegex.MatchString(pvName) {
+			continue
+		}
+
+		_, _ = subprocess.RunCommandContext(ctx, "vgchange", "-an", vgName)
+	}
 }
 
 // driveHolders returns the names of the devices stacked on top of the given drive or its partitions.
