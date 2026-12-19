@@ -379,8 +379,8 @@ func (p *images) checkRelease(ctx context.Context, version string) (*apiupdate.U
 	p.releaseMu.Lock()
 	defer p.releaseMu.Unlock()
 
-	// Only talk to image server once an hour.
-	if p.latestUpdate != nil && !p.lastCheck.IsZero() && p.lastCheck.Add(time.Hour).After(time.Now()) {
+	// Only talk to image server once an hour, unless another version is needed.
+	if p.latestUpdate != nil && !p.lastCheck.IsZero() && p.lastCheck.Add(time.Hour).After(time.Now()) && (version == LatestVersion || version == p.latestUpdate.Version) {
 		return p.latestUpdate, nil
 	}
 
@@ -511,9 +511,11 @@ func (p *images) checkRelease(ctx context.Context, version string) (*apiupdate.U
 		return nil, ErrNoUpdateAvailable
 	}
 
-	// Record the release.
-	p.lastCheck = time.Now()
-	p.latestUpdate = latestUpdate
+	// Record the release, only the latest one is cached.
+	if version == LatestVersion {
+		p.lastCheck = time.Now()
+		p.latestUpdate = latestUpdate
+	}
 
 	return latestUpdate, nil
 }
