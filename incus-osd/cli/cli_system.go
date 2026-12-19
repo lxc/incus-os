@@ -47,6 +47,16 @@ func (c *cmdAdminOSSystem) command() *cobra.Command {
 	}
 	cmd.AddCommand(factoryResetCmd.command())
 
+	// Reinstall inactive OS.
+	reinstallInactiveOSCmd := cmdGenericRun{
+		os:          c.os,
+		action:      "reinstall-inactive-os",
+		description: "Reinstall the inactive OS /usr-verity image",
+		endpoint:    "system",
+		confirm:     "reinstall the inactive OS /usr-verity image",
+	}
+	cmd.AddCommand(reinstallInactiveOSCmd.command())
+
 	// Power off.
 	poweroffCmd := cmdGenericRun{
 		os:          c.os,
@@ -152,8 +162,8 @@ func (c *cmdAdminOSSystem) command() *cobra.Command {
 					description: "Set the device backing an interface or bond member up or down",
 					endpoint:    "system/network",
 					dataArgs:    []string{"name", "up|down"},
-					dataFunc: func(args []string) (any, error) {
-						return api.SystemNetworkLink{Name: args[0], State: args[1]}, nil
+					dataFunc: func(args []string) (map[string]any, error) {
+						return map[string]any{"name": args[0], "state": args[1]}, nil
 					},
 				}
 
