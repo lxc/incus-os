@@ -1,4 +1,4 @@
-package ovn
+package pki
 
 import (
 	"crypto/ecdsa"
@@ -7,29 +7,31 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"math/big"
+	"net"
 	"time"
 )
 
-// keypair holds a PEM-encoded certificate and its private key.
-type keypair struct {
+// Keypair holds a PEM-encoded certificate and its private key.
+type Keypair struct {
 	Cert []byte
 	Key  []byte
 }
 
-// authority is the certificate authority of an OVN cluster.
-type authority struct {
-	keypair
+// Authority is a certificate authority.
+type Authority struct {
+	Keypair
 
 	cert *x509.Certificate
 	key  *ecdsa.PrivateKey
 }
 
-// newAuthority generates a new certificate authority.
-func newAuthority() (*authority, error) {
-	a := &authority{}
+// NewAuthority generates a new certificate authority.
+func NewAuthority(name string) (*Authority, error) {
+	a := &Authority{}
 
-	template, err := a.template("OVN CA")
+	template, err := a.template(name)
 	if err != nil {
 		return nil, err
 	}
@@ -63,8 +65,34 @@ func newAuthority() (*authority, error) {
 	return a, nil
 }
 
-// issue generates a certificate signed by the authority.
-func (a *authority) issue(name string, server bool) (*keypair, error) {
+// LoadAuthority loads an existing certificate authority.
+func LoadAuthority(cert []byte, key []byte) (*Authority, error) {
+	a := &Authority{Keypair: Keypair{Cert: cert, Key: key}}
+
+	certBlock, _ := pem.Decode(cert)
+	keyBlock, _ := pem.Decode(key)
+
+	if certBlock == nil || keyBlock == nil {
+		return nil, errors.New("invalid certificate authority")
+	}
+
+	var err error
+
+	a.cert, err = x509.ParseCertificate(certBlock.Bytes)
+	if err != nil {
+		return nil, err
+	}
+
+	a.key, err = x509.ParseECPrivateKey(keyBlock.Bytes)
+	if err != nil {
+		return nil, err
+	}
+
+	return a, nil
+}
+
+// Issue generates a certificate signed by the authority, valid for the given names and addresses.
+func (a *Authority) Issue(name string, server bool, sans ...string) (*Keypair, error) {
 	template, err := a.template(name)
 	if err != nil {
 		return nil, err
@@ -73,10 +101,18 @@ func (a *authority) issue(name string, server bool) (*keypair, error) {
 	template.KeyUsage = x509.KeyUsageDigitalSignature
 	template.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}
 
-	// Servers also connect to each other.
+	// Servers may also connect to each other.
 	if server {
 		template.ExtKeyUsage = append(template.ExtKeyUsage, x509.ExtKeyUsageServerAuth)
-		template.DNSNames = []string{name}
+	}
+
+	for _, san := range sans {
+		ip := net.ParseIP(san)
+		if ip != nil {
+			template.IPAddresses = append(template.IPAddresses, ip)
+		} else {
+			template.DNSNames = append(template.DNSNames, san)
+		}
 	}
 
 	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
@@ -89,7 +125,7 @@ func (a *authority) issue(name string, server bool) (*keypair, error) {
 		return nil, err
 	}
 
-	ret := &keypair{Cert: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})}
+	ret := &Keypair{Cert: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})}
 
 	ret.Key, err = a.encodeKey(key)
 	if err != nil {
@@ -100,7 +136,7 @@ func (a *authority) issue(name string, server bool) (*keypair, error) {
 }
 
 // template returns the fields common to all certificates.
-func (*authority) template(name string) (*x509.Certificate, error) {
+func (*Authority) template(name string) (*x509.Certificate, error) {
 	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
 	if err != nil {
 		return nil, err
@@ -115,7 +151,7 @@ func (*authority) template(name string) (*x509.Certificate, error) {
 }
 
 // encodeKey returns the PEM encoding of a private key.
-func (*authority) encodeKey(key *ecdsa.PrivateKey) ([]byte, error) {
+func (*Authority) encodeKey(key *ecdsa.PrivateKey) ([]byte, error) {
 	der, err := x509.MarshalECPrivateKey(key)
 	if err != nil {
 		return nil, err
