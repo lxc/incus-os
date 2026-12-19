@@ -369,9 +369,10 @@ const lvmKillCommand = "/usr/lib/incus-os/lvmlockctl-kill"
 const lvmOutageDefaultTimeout = time.Hour
 
 var (
-	lvmKilledVGRegexp = regexp.MustCompile(`^VG (\S+) lock (?:skipped|failed): storage failed for sanlock leases$`)
-	lvmOutage         = lvmOutageState{lost: map[string]bool{}, quiesced: map[string]*lvmQuiescedVG{}, ctrlLoss: map[string]string{}}
-	lvmRecoveryMu     sync.Mutex
+	lvmKilledVGRegexp  = regexp.MustCompile(`^VG (\S+) lock (?:skipped|failed): storage failed for sanlock leases$`)
+	lvmFailingVGRegexp = regexp.MustCompile(`^VG (\S+) lock (?:skipped|failed): storage errors for sanlock leases$`)
+	lvmOutage          = lvmOutageState{lost: map[string]bool{}, quiesced: map[string]*lvmQuiescedVG{}, ctrlLoss: map[string]string{}}
+	lvmRecoveryMu      sync.Mutex
 )
 
 // lvmQuiescedVG is a VG that gave up its lockspace with its I/O held back.
@@ -796,7 +797,7 @@ func (n *LVM) recoverLockspacesRetry(ctx context.Context) {
 	slog.ErrorContext(ctx, "Failed recovering LVM lockspaces", "err", err)
 }
 
-// recoverLockspaces drops killed lockspaces and starts every shared VG that has none.
+// recoverLockspaces drops killed or stale lockspaces and starts every shared VG that has none.
 // Active LVs of a killed lockspace are relocked with the mode they held; if any lock can't be
 // re-acquired, another host may own the LV, so the system is rebooted rather than left writing.
 func (n *LVM) recoverLockspaces(ctx context.Context) error {
@@ -848,17 +849,22 @@ func (n *LVM) recoverLockspaces(ctx context.Context) error {
 
 	lockspaces := lvmLockspaces(infoOutput)
 
-	if len(killed) > 0 {
+	failing := lvmFailingVGs(vgs.Log)
+
+	// What sanlock still holds is only needed for a killed or failing VG.
+	sanlockHeld := map[string]bool{}
+
+	if len(killed) > 0 || len(failing) > 0 {
 		sanlockOutput, err := subprocess.RunCommandContext(ctx, "sanlock", "client", "status")
 		if err != nil {
 			return err
 		}
 
-		sanlockLockspaces := sanlockLockspaces(sanlockOutput)
+		sanlockHeld = sanlockLockspaces(sanlockOutput)
 
 		for _, vg := range killed {
 			// Without the host lease, other hosts may already own our LVs: stop writing.
-			if !sanlockLockspaces[vg] {
+			if !sanlockHeld[vg] {
 				slog.ErrorContext(ctx, "LVM lockspace lost with its sanlock lease, resetting to protect shared storage", "vg", vg)
 
 				n.fence()
@@ -882,6 +888,26 @@ func (n *LVM) recoverLockspaces(ctx context.Context) error {
 		}
 
 		// A dropped lockspace may still be listed while lvmlockd removes it.
+		delete(lockspaces, vg)
+	}
+
+	// Also delete any lockspaces that lost their lease when not holding a lock,
+	// which is logged differently.
+	for _, vg := range lvmStaleLockspaces(failing, lockspaces, sanlockHeld) {
+		_, isQuiesced := quiesced[vg]
+		if isQuiesced {
+			continue
+		}
+
+		slog.WarnContext(ctx, "Dropping LVM lockspace missing from sanlock", "vg", vg)
+
+		_, err = subprocess.RunCommandContext(ctx, "lvmlockctl", "--drop", vg)
+		if err != nil {
+			slog.ErrorContext(ctx, "Failed dropping LVM lockspace", "vg", vg, "err", err)
+
+			continue
+		}
+
 		delete(lockspaces, vg)
 	}
 
@@ -1024,10 +1050,20 @@ func (*LVM) reportRows(output string, key string) ([]map[string]any, error) {
 
 // lvmKilledVGs returns the VGs whose lockspace lvmlockd reports as killed.
 func lvmKilledVGs(logs []api.ServiceLVMLog) []string {
+	return lvmLogVGs(logs, lvmKilledVGRegexp)
+}
+
+// lvmFailingVGs returns the VGs whose locks lvmlockd reports as failing.
+func lvmFailingVGs(logs []api.ServiceLVMLog) []string {
+	return lvmLogVGs(logs, lvmFailingVGRegexp)
+}
+
+// lvmLogVGs returns the VGs named by the log messages matching the expression.
+func lvmLogVGs(logs []api.ServiceLVMLog, expression *regexp.Regexp) []string {
 	vgs := []string{}
 
 	for _, entry := range logs {
-		match := lvmKilledVGRegexp.FindStringSubmatch(entry.LogMessage)
+		match := expression.FindStringSubmatch(entry.LogMessage)
 		if match == nil {
 			continue
 		}
@@ -1038,6 +1074,22 @@ func lvmKilledVGs(logs []api.ServiceLVMLog) []string {
 	}
 
 	return vgs
+}
+
+// lvmStaleLockspaces returns any failing VGs with a lockspace listed by
+// lvmlockd but with no LV lock and not held by sanlock.
+func lvmStaleLockspaces(failing []string, lockspaces map[string]map[string]string, sanlock map[string]bool) []string {
+	stale := []string{}
+
+	for _, vg := range failing {
+		locks, started := lockspaces[vg]
+
+		if started && len(locks) == 0 && !sanlock[vg] {
+			stale = append(stale, vg)
+		}
+	}
+
+	return stale
 }
 
 // lvmLockspaces parses "lvmlockctl --info" into the started lockspaces and the LV locks (uuid to mode) each holds.
@@ -1080,6 +1132,7 @@ func lvmDevices(output string, vg string) []string {
 }
 
 // sanlockLockspaces parses "sanlock client status" into the set of VGs whose lockspace sanlock still holds.
+// Only a line of exactly two fields is a lockspace that sanlock holds, one it's joining or leaving is left out.
 func sanlockLockspaces(output string) map[string]bool {
 	lockspaces := map[string]bool{}
 
