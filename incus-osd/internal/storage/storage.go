@@ -381,15 +381,16 @@ func GetUnderlyingDevice() (string, error) {
 				return filepath.Join("/dev/", filepath.Base(parentDir)), nil
 			}
 
-			// We're running from a CDROM; need to do one more level of indirection to get the actual device.
-			entryPath = filepath.Join("/sys/class/block", filepath.Base(path))
+			// We're running from a CDROM, its partitions are exposed through a loop device.
+			loopDevice := filepath.Base(filepath.Dir(path))
 
-			members, err = os.ReadDir(filepath.Join(entryPath, "slaves"))
+			backingFile, err := os.ReadFile(filepath.Join("/sys/class/block", loopDevice, "loop", "backing_file"))
 			if err != nil {
 				return "", err
 			}
 
-			return filepath.Join("/dev/", members[0].Name()), nil
+			// The backing file path is relative to the devtmpfs mount.
+			return filepath.Join("/dev", filepath.Base(strings.TrimSpace(string(backingFile)))), nil
 		}
 	}
 
