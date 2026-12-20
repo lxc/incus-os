@@ -6,10 +6,12 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"time"
 
 	ocapi "github.com/FuturFusion/operations-center/shared/api"
 
+	"github.com/lxc/incus-os/incus-osd/api"
 	"github.com/lxc/incus-os/incus-osd/internal/applications"
 	"github.com/lxc/incus-os/incus-osd/internal/providers"
 	"github.com/lxc/incus-os/incus-osd/internal/secureboot"
@@ -23,6 +25,22 @@ const (
 	// UpdateCheckJob represents the job to check for system updates.
 	UpdateCheckJob string = "update_check"
 )
+
+// activeChecks counts the update checks currently running.
+var activeChecks atomic.Int32
+
+// trackProgress flags an update check as in progress until the returned function is called.
+func trackProgress(s *state.State) func() {
+	activeChecks.Add(1)
+
+	s.System.Update.State.InProgress = true
+
+	return func() {
+		if activeChecks.Add(-1) == 0 {
+			s.System.Update.State.InProgress = false
+		}
+	}
+}
 
 // CheckRespectMaintenanceWindows runs a full (applications and OS) update check
 // respecting any defined maintenance windows. Typically this should be called
@@ -79,6 +97,9 @@ func CheckRespectMaintenanceWindows(ctx context.Context, s *state.State) error {
 // Check runs a full (applications and OS) update check regardless of any defined
 // maintenance windows. Typically this should be called  as the system starts up.
 func Check(ctx context.Context, s *state.State) error {
+	progressDone := trackProgress(s)
+	defer progressDone()
+
 	err := CheckSecureBoot(ctx, s, false, false)
 	if err != nil {
 		return err
@@ -103,6 +124,9 @@ func Check(ctx context.Context, s *state.State) error {
 // called in response to a user specifically requesting an update check.
 // Secure Boot key updates can be skipped for systems where they must be applied manually.
 func CheckWithEmptyCache(ctx context.Context, s *state.State, skipSecureBoot bool) error {
+	progressDone := trackProgress(s)
+	defer progressDone()
+
 	if !skipSecureBoot {
 		err := CheckSecureBoot(ctx, s, true, false)
 		if err != nil {
@@ -125,6 +149,9 @@ func CheckWithEmptyCache(ctx context.Context, s *state.State, skipSecureBoot boo
 
 // CheckSecureBoot checks for an available Secure Boot update.
 func CheckSecureBoot(ctx context.Context, s *state.State, clearCache bool, forceApplyUpdate bool) error {
+	progressDone := trackProgress(s)
+	defer progressDone()
+
 	// Only check for updates if Secure Boot is enabled.
 	if s.SecureBootDisabled {
 		return nil
@@ -166,6 +193,9 @@ func CheckSecureBoot(ctx context.Context, s *state.State, clearCache bool, force
 // any application not currently installed. If no applications are specified, all currently installed
 // applications will be checked.
 func CheckApplications(ctx context.Context, s *state.State, toInstall []string, clearCache bool, forceApplyUpdate bool) error {
+	progressDone := trackProgress(s)
+	defer progressDone()
+
 	p, t, err := updateCommonPrep(ctx, s, clearCache)
 	if err != nil {
 		return err
@@ -185,6 +215,9 @@ func CheckApplications(ctx context.Context, s *state.State, toInstall []string, 
 
 			return err
 		}
+
+		// Forget about applications which are no longer installed.
+		s.System.Update.State.KeepApplicationStatus(toInstall)
 	}
 
 	// Check for application updates.
@@ -239,6 +272,9 @@ func CheckApplications(ctx context.Context, s *state.State, toInstall []string, 
 
 // CheckOS checks for an available OS update.
 func CheckOS(ctx context.Context, s *state.State, clearCache bool, forceApplyUpdate bool) error {
+	progressDone := trackProgress(s)
+	defer progressDone()
+
 	p, t, err := updateCommonPrep(ctx, s, clearCache)
 	if err != nil {
 		return err
@@ -417,6 +453,8 @@ func checkAndDownloadUpdate(ctx context.Context, s *state.State, t *tui.TUI, p p
 		if errors.Is(err, providers.ErrNoUpdateAvailable) {
 			slog.DebugContext(ctx, ut.String()+" update provider doesn't currently have any update", "channel", s.System.Update.Config.Channel)
 
+			recordStatus(s, ut, appName, installedStatus(s, ut))
+
 			return "", nil
 		}
 
@@ -438,6 +476,8 @@ func checkAndDownloadUpdate(ctx context.Context, s *state.State, t *tui.TUI, p p
 		if !s.System.Update.State.NeedsReboot && s.OS.RunningFromBackup() && s.OS.NextRelease == update.Version() {
 			slog.WarnContext(ctx, "Latest "+s.OS.Name+" image version "+s.OS.NextRelease+" has been identified as problematic, skipping update")
 
+			recordStatus(s, ut, appName, api.SystemUpdateStatusUpdatePending)
+
 			return "", nil
 		}
 
@@ -455,6 +495,12 @@ func checkAndDownloadUpdate(ctx context.Context, s *state.State, t *tui.TUI, p p
 		if app.IsPinned() {
 			slog.InfoContext(ctx, "Skipping application update because version pinning is enabled", "app", appName)
 
+			if update.Version() == app.Version() {
+				recordStatus(s, ut, appName, api.SystemUpdateStatusUpToDate)
+			} else {
+				recordStatus(s, ut, appName, api.SystemUpdateStatusUpdatePending)
+			}
+
 			return "", nil
 		}
 
@@ -467,6 +513,13 @@ func checkAndDownloadUpdate(ctx context.Context, s *state.State, t *tui.TUI, p p
 		// An invalid update type has been handled previously.
 	}
 
+	// Record what is known ahead of applying the update.
+	if updateNeeded {
+		recordStatus(s, ut, appName, api.SystemUpdateStatusUpdatePending)
+	} else {
+		recordStatus(s, ut, appName, installedStatus(s, ut))
+	}
+
 	// Apply the update.
 	if updateNeeded || forceApplyUpdate {
 		// Before applying the update, check current disk space.
@@ -475,7 +528,14 @@ func checkAndDownloadUpdate(ctx context.Context, s *state.State, t *tui.TUI, p p
 			return "", err
 		}
 
-		return applyUpdate(ctx, s, t, update, appName)
+		version, err := applyUpdate(ctx, s, t, update, appName)
+		if err != nil {
+			return "", err
+		}
+
+		recordStatus(s, ut, appName, appliedStatus(ctx, s, ut, appName, update.Version()))
+
+		return version, nil
 	} else if !s.OS.SystemIsReady {
 		if ut == TypeApplication {
 			slog.DebugContext(ctx, "System is already running latest application version", "application", appName, "channel", s.System.Update.Config.Channel, "version", update.Version())
@@ -485,6 +545,43 @@ func checkAndDownloadUpdate(ctx context.Context, s *state.State, t *tui.TUI, p p
 	}
 
 	return "", nil
+}
+
+// recordStatus records the update status of the OS or of an application.
+func recordStatus(s *state.State, ut Type, appName string, status api.SystemUpdateStatus) {
+	// Secure Boot key updates aren't tracked.
+	if ut == TypeOS {
+		s.System.Update.State.OSStatus = status
+	}
+
+	if ut == TypeApplication {
+		s.System.Update.State.SetApplicationStatus(appName, status)
+	}
+}
+
+// installedStatus returns the update status when there is nothing newer to install.
+func installedStatus(s *state.State, ut Type) api.SystemUpdateStatus {
+	// An installed OS update only takes effect on reboot.
+	if ut == TypeOS && s.OS.NextRelease != "" && s.OS.NextRelease != s.OS.RunningRelease {
+		return api.SystemUpdateStatusNeedsReboot
+	}
+
+	return api.SystemUpdateStatusUpToDate
+}
+
+// appliedStatus returns the update status after applying an update.
+func appliedStatus(ctx context.Context, s *state.State, ut Type, appName string, version string) api.SystemUpdateStatus {
+	if ut != TypeApplication {
+		return installedStatus(s, ut)
+	}
+
+	// An application update is held back when running from the backup image.
+	app, err := applications.Load(ctx, s, appName)
+	if err != nil || app.Version() != version {
+		return api.SystemUpdateStatusUpdatePending
+	}
+
+	return api.SystemUpdateStatusUpToDate
 }
 
 func applyUpdate(ctx context.Context, s *state.State, t *tui.TUI, update providers.CommonUpdate, appName string) (string, error) {

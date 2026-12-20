@@ -2,6 +2,7 @@ package api
 
 import (
 	"errors"
+	"maps"
 	"time"
 )
 
@@ -23,13 +24,57 @@ type SystemUpdateConfig struct {
 	SkipStartupCheck   bool                            `json:"skip_startup_check,omitempty"  yaml:"skip_startup_check,omitempty"`
 }
 
+// SystemUpdateStatus is the update status of the OS or of an application.
+type SystemUpdateStatus string
+
+const (
+	// SystemUpdateStatusUpToDate indicates that the latest available version is in use.
+	SystemUpdateStatusUpToDate SystemUpdateStatus = "up_to_date"
+
+	// SystemUpdateStatusUpdatePending indicates that a newer version is available but not installed yet.
+	SystemUpdateStatusUpdatePending SystemUpdateStatus = "update_pending"
+
+	// SystemUpdateStatusNeedsReboot indicates that a newer version is installed and takes effect on reboot.
+	SystemUpdateStatusNeedsReboot SystemUpdateStatus = "needs_reboot"
+)
+
 // SystemUpdateState holds information about the current update state.
 type SystemUpdateState struct {
 	LastCheck   time.Time `json:"last_check"   yaml:"last_check"` // In system's timezone.
 	Status      string    `json:"status"       yaml:"status"`
 	NeedsReboot bool      `json:"needs_reboot" yaml:"needs_reboot"`
+	InProgress  bool      `json:"in_progress"  yaml:"in_progress"`
+
+	OSStatus          SystemUpdateStatus            `json:"os_status,omitempty"          yaml:"os_status,omitempty"`          // Empty until the first check since boot.
+	ApplicationStatus map[string]SystemUpdateStatus `json:"application_status,omitempty" yaml:"application_status,omitempty"` // Empty until the first check since boot.
 
 	PendingMaintenanceWindowCheck bool `json:"-"`
+}
+
+// SetApplicationStatus records the update status of an application.
+func (s *SystemUpdateState) SetApplicationStatus(name string, status SystemUpdateStatus) {
+	// Replace the map so that concurrent readers never see it change.
+	statuses := maps.Clone(s.ApplicationStatus)
+	if statuses == nil {
+		statuses = map[string]SystemUpdateStatus{}
+	}
+
+	statuses[name] = status
+	s.ApplicationStatus = statuses
+}
+
+// KeepApplicationStatus drops the update status of all but the listed applications.
+func (s *SystemUpdateState) KeepApplicationStatus(names []string) {
+	statuses := map[string]SystemUpdateStatus{}
+
+	for _, name := range names {
+		status, ok := s.ApplicationStatus[name]
+		if ok {
+			statuses[name] = status
+		}
+	}
+
+	s.ApplicationStatus = statuses
 }
 
 // SystemUpdateMaintenanceWindow defines a maintenance window for when it is acceptable to check for and apply updates.

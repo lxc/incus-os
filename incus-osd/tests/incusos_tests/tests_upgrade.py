@@ -253,6 +253,30 @@ def TestBaselineUpgradeApplicationPinning(install_image):
                 vm.WaitExpectedLog("incus-osd", "Downloading OS update channel=stable version="+new_version)
                 vm.WaitExpectedLog("incus-osd", "Applying OS update version="+new_version)
 
+                # Wait for the update check to complete, then verify the reported update status.
+                for _ in range(120):
+                    result = vm.APIRequest("/1.0/system/update")
+                    if result["status_code"] != 200:
+                        raise IncusOSException("unexpected status code %d: %s" % (result["error_code"], result["error"]))
+
+                    if not result["metadata"]["state"]["in_progress"]:
+                        break
+
+                    time.sleep(1)
+
+                update_state = result["metadata"]["state"]
+                if update_state["in_progress"]:
+                    raise IncusOSException("update check still in progress")
+
+                if update_state["os_status"] != "needs_reboot":
+                    raise IncusOSException("unexpected OS update status: " + update_state["os_status"])
+
+                if update_state["application_status"]["incus-linstor"] != "up_to_date":
+                    raise IncusOSException("unexpected incus-linstor update status: " + update_state["application_status"]["incus-linstor"])
+
+                if update_state["application_status"]["incus"] != "update_pending":
+                    raise IncusOSException("unexpected incus update status: " + update_state["application_status"]["incus"])
+
                 # Should only have a single version of the incus, incus-ceph, and openfga applications.
                 result = vm.APIRequest("/1.0/applications/incus")
                 if result["status_code"] != 200:

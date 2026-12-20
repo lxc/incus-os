@@ -9,6 +9,28 @@ When an OS update is installed, IncusOS will display a message on the console th
 
 Application updates are applied immediately while OS updates only take effect on reboot. Systems are expected to be updated and rebooted regularly, as applications may stop working if the running OS is more than three months older than the applications.
 
+## Update state
+
+The update state reports the result of the last update check:
+
+* `in_progress`: `true` while IncusOS is checking for, downloading or applying updates.
+
+* `os_status`: The update status of the OS.
+
+* `application_status`: The update status of each installed application.
+
+* `needs_reboot`: `true` when a reboot is required to finish applying an update.
+
+The update status is one of:
+
+* `up_to_date`: The latest available version is in use.
+
+* `update_pending`: A newer version is available but isn't installed yet. This is reported while an update is being downloaded, and remains when the update can't be applied, for example because the application version is pinned.
+
+* `needs_reboot`: A newer version is installed and takes effect on reboot.
+
+Both `os_status` and `application_status` are empty until the first update check following a boot.
+
 ## Configuration options
 
 Configuration fields are defined in the [`SystemUpdateConfig` struct](https://github.com/lxc/incus-os/blob/main/incus-osd/api/system_update.go).
