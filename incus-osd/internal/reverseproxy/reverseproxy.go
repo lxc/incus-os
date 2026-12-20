@@ -271,14 +271,14 @@ func ConfigureProxy(ctx context.Context, config map[string]string) error {
 		return errors.New("invalid certificate source '" + config["certificate"] + "'")
 	}
 
-	instance, _, err := d.client.GetInstance(proxyContainerName)
+	_, _, err = d.client.GetInstance(proxyContainerName)
 	if err != nil {
 		return errors.New("the proxy hasn't been initialized")
 	}
 
 	// Store the provided certificate.
 	if config["certificate"] == "manual" {
-		err = d.pushFiles(d.client.UseTarget(instance.Location), proxyContainerName, map[string][]byte{
+		err = d.pushFiles(d.client, proxyContainerName, map[string][]byte{
 			"/tls/server.crt": []byte(config["tls_certificate"]),
 			"/tls/server.key": []byte(config["tls_key"]),
 		})
@@ -418,8 +418,9 @@ func (d *deployment) create(client incus.InstanceServer, name string, image stri
 		return err
 	}
 
-	// Some files must be in place before the container starts.
-	err = d.pushFiles(client, name, files)
+	// Some files must be in place before the container starts. Incus finds
+	// the member holding the volume, its file API can't be targeted.
+	err = d.pushFiles(d.client, name, files)
 	if err != nil {
 		return err
 	}
@@ -479,7 +480,7 @@ func (d *deployment) apply(restart bool) error {
 		return err
 	}
 
-	homepage, _, err := d.client.GetInstance(homepageContainerName)
+	_, _, err = d.client.GetInstance(homepageContainerName)
 	if err != nil {
 		return err
 	}
@@ -533,7 +534,7 @@ func (d *deployment) apply(restart bool) error {
 		}
 
 		// Only replace the certificate when it no longer fits.
-		current, _ := d.readFile(d.client.UseTarget(proxy.Location), proxyContainerName, "/tls/server.crt")
+		current, _ := d.readFile(d.client, proxyContainerName, "/tls/server.crt")
 		if !ca.Covers(current, sans...) {
 			cert, err := ca.Issue("reverse-proxy", true, sans...)
 			if err != nil {
@@ -566,7 +567,7 @@ func (d *deployment) apply(restart bool) error {
 
 	homepageFiles["/index.html"] = buf.Bytes()
 
-	err = d.pushFiles(d.client.UseTarget(homepage.Location), homepageContainerName, homepageFiles)
+	err = d.pushFiles(d.client, homepageContainerName, homepageFiles)
 	if err != nil {
 		return err
 	}
@@ -581,7 +582,7 @@ func (d *deployment) apply(restart bool) error {
 		return err
 	}
 
-	err = d.pushFiles(d.client.UseTarget(proxy.Location), proxyContainerName, proxyFiles)
+	err = d.pushFiles(d.client, proxyContainerName, proxyFiles)
 	if err != nil {
 		return err
 	}
@@ -598,7 +599,7 @@ func (d *deployment) apply(restart bool) error {
 		return err
 	}
 
-	err = d.pushFiles(d.client.UseTarget(proxy.Location), proxyContainerName, map[string][]byte{
+	err = d.pushFiles(d.client, proxyContainerName, map[string][]byte{
 		"/dynamic/services.yaml": buf.Bytes(),
 	})
 	if err != nil {
