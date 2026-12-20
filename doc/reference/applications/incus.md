@@ -79,6 +79,12 @@ It similarly supports the following actions to deploy and manage an OVN control 
 * `ovn-initialize`: Creates the OVN control plane.
 * `ovn-refresh-images`: Updates the deployed version of OVN.
 
+A reverse proxy can be deployed in front of Incus with the following actions. See the [reverse proxy tutorial](../../tutorials/network-create-reverse-proxy.md) for their parameters:
+
+* `reverse-proxy-initialize`: Creates the reverse proxy.
+* `reverse-proxy-configure`: Sets the domain and certificate used by the reverse proxy.
+* `reverse-proxy-refresh-images`: Updates the deployed version of the reverse proxy.
+
 You can run actions using:
 
 ```

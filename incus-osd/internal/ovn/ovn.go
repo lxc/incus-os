@@ -17,6 +17,7 @@ import (
 	incusapi "github.com/lxc/incus/v7/shared/api"
 
 	"github.com/lxc/incus-os/incus-osd/api"
+	"github.com/lxc/incus-os/incus-osd/internal/pki"
 )
 
 //go:embed *.sh
@@ -168,19 +169,19 @@ func InitializeCluster(ctx context.Context, config map[string]string) error {
 	// Generate the certificates.
 	//
 
-	ca, err := newAuthority()
+	ca, err := pki.NewAuthority("OVN CA")
 	if err != nil {
 		return err
 	}
 
 	// Incus uses a single certificate across the cluster.
-	incusCert, err := ca.issue("incus", false)
+	incusCert, err := ca.Issue("incus", false)
 	if err != nil {
 		return err
 	}
 
 	// So does the IncusOS OVN service.
-	incusOSCert, err := ca.issue("incusos", false)
+	incusOSCert, err := ca.Issue("incusos", false)
 	if err != nil {
 		return err
 	}
@@ -418,10 +419,10 @@ func GetServiceState(ctx context.Context) (*api.ApplicationIncusStateServicesOVN
 }
 
 // deploy creates an OVN server on the given cluster member and returns its address.
-func (c *cluster) deploy(target string, name string, network string, ca *authority, members []string) (string, error) {
+func (c *cluster) deploy(target string, name string, network string, ca *pki.Authority, members []string) (string, error) {
 	client := c.client.UseTarget(target)
 
-	serverCert, err := ca.issue(name, true)
+	serverCert, err := ca.Issue(name, true, name)
 	if err != nil {
 		return "", err
 	}

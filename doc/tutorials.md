@@ -10,6 +10,7 @@ Import existing Incus instances from an unencrypted pool </tutorials/storage-imp
 Directly attaching instances to host network </tutorials/network-direct-attach>
 Applying VLAN tagging to physical networks </tutorials/network-vlan-tagging>
 Creating an OVN cluster </tutorials/network-create-ovn-cluster>
+Creating a reverse proxy </tutorials/network-create-reverse-proxy>
 Emergency Procedure for a Lost Client Certificate </tutorials/emergency-procedure-lost-client-certificate>
 Creating an Incus cluster </tutorials/incus-cluster>
 ```
