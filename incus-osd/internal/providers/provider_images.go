@@ -215,9 +215,9 @@ func (*images) Type() string {
 	return "images"
 }
 
-func (p *images) GetSecureBootCertUpdate(ctx context.Context) (SecureBootCertUpdate, error) {
+func (p *images) GetSecureBootCertUpdate(ctx context.Context, version string) (SecureBootCertUpdate, error) {
 	// Get latest release.
-	latestUpdate, err := p.checkRelease(ctx)
+	latestUpdate, err := p.checkRelease(ctx, version)
 	if err != nil {
 		return nil, err
 	}
@@ -245,9 +245,9 @@ func (p *images) GetSecureBootCertUpdate(ctx context.Context) (SecureBootCertUpd
 	return &update, nil
 }
 
-func (p *images) GetOSUpdate(ctx context.Context) (OSUpdate, error) {
+func (p *images) GetOSUpdate(ctx context.Context, version string) (OSUpdate, error) {
 	// Get latest release.
-	latestUpdate, err := p.checkRelease(ctx)
+	latestUpdate, err := p.checkRelease(ctx, version)
 	if err != nil {
 		return nil, err
 	}
@@ -276,9 +276,9 @@ func (p *images) GetOSUpdate(ctx context.Context) (OSUpdate, error) {
 	return &update, nil
 }
 
-func (p *images) GetApplicationUpdate(ctx context.Context, name string) (ApplicationUpdate, error) {
+func (p *images) GetApplicationUpdate(ctx context.Context, name string, version string) (ApplicationUpdate, error) {
 	// Get latest release.
-	latestUpdate, err := p.checkRelease(ctx)
+	latestUpdate, err := p.checkRelease(ctx, version)
 	if err != nil {
 		return nil, err
 	}
@@ -374,13 +374,13 @@ func (p *images) load(ctx context.Context) error {
 	return nil
 }
 
-func (p *images) checkRelease(ctx context.Context) (*apiupdate.UpdateFull, error) {
+func (p *images) checkRelease(ctx context.Context, version string) (*apiupdate.UpdateFull, error) {
 	// Acquire lock.
 	p.releaseMu.Lock()
 	defer p.releaseMu.Unlock()
 
-	// Only talk to image server once an hour.
-	if p.latestUpdate != nil && !p.lastCheck.IsZero() && p.lastCheck.Add(time.Hour).After(time.Now()) {
+	// Only talk to image server once an hour, unless another version is needed.
+	if p.latestUpdate != nil && !p.lastCheck.IsZero() && p.lastCheck.Add(time.Hour).After(time.Now()) && (version == LatestVersion || version == p.latestUpdate.Version) {
 		return p.latestUpdate, nil
 	}
 
@@ -470,6 +470,11 @@ func (p *images) checkRelease(ctx context.Context) (*apiupdate.UpdateFull, error
 			channelExists = true
 		}
 
+		// If a specific version is provided, skip any updates with a different version.
+		if version != LatestVersion && version != update.Version {
+			continue
+		}
+
 		// Skip any update with no files.
 		if len(update.Files) == 0 {
 			continue
@@ -506,9 +511,11 @@ func (p *images) checkRelease(ctx context.Context) (*apiupdate.UpdateFull, error
 		return nil, ErrNoUpdateAvailable
 	}
 
-	// Record the release.
-	p.lastCheck = time.Now()
-	p.latestUpdate = latestUpdate
+	// Record the release, only the latest one is cached.
+	if version == LatestVersion {
+		p.lastCheck = time.Now()
+		p.latestUpdate = latestUpdate
+	}
 
 	return latestUpdate, nil
 }
