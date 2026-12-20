@@ -435,9 +435,10 @@ func (c *cluster) deploy(target string, name string, network string, ca *authori
 		return "", err
 	}
 
+	// Incus finds the member holding the volume, its file API can't be targeted.
 	// The certificates must be in place before the container starts. Every server gets
 	// a copy of the CA key so that certificates can still be issued after losing some.
-	err = c.pushFiles(client, name+"-data", map[string][]byte{
+	err = c.pushFiles(c.client, name+"-data", map[string][]byte{
 		"/etc/ca.crt":     ca.Cert,
 		"/etc/ca.key":     ca.Key,
 		"/etc/server.crt": serverCert.Cert,
