@@ -32,6 +32,7 @@ type ApplicationIncusStateServices struct {
 	Ceph         ApplicationIncusStateServicesCeph         `json:"ceph"          yaml:"ceph"`
 	OVN          ApplicationIncusStateServicesOVN          `json:"ovn"           yaml:"ovn"`
 	ReverseProxy ApplicationIncusStateServicesReverseProxy `json:"reverse_proxy" yaml:"reverse_proxy"`
+	SSO          ApplicationIncusStateServicesSSO          `json:"sso"           yaml:"sso"`
 }
 
 // ApplicationIncusStateServicesCeph represents the state of a managed Ceph cluster.
@@ -60,6 +61,15 @@ type ApplicationIncusStateServicesReverseProxy struct {
 	Version  string `json:"version,omitempty" yaml:"version,omitempty"`
 	Domain   string `json:"domain,omitempty"  yaml:"domain,omitempty"`
 	URL      string `json:"url,omitempty"     yaml:"url,omitempty"`
+}
+
+// ApplicationIncusStateServicesSSO represents the state of a managed single sign-on service.
+type ApplicationIncusStateServicesSSO struct {
+	Deployed             bool   `json:"deployed"                         yaml:"deployed"`
+	Version              string `json:"version,omitempty"                yaml:"version,omitempty"`
+	URL                  string `json:"url,omitempty"                    yaml:"url,omitempty"`
+	AdminEmail           string `json:"admin_email,omitempty"            yaml:"admin_email,omitempty"`
+	AdminInitialPassword string `json:"admin_initial_password,omitempty" yaml:"admin_initial_password,omitempty"`
 }
 
 // ApplicationIncus represents the state and configuration of the Incus application.
