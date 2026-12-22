@@ -12,6 +12,8 @@ import (
 	"net"
 	"slices"
 	"time"
+
+	incus "github.com/lxc/incus/v7/client"
 )
 
 // Keypair holds a PEM-encoded certificate and its private key.
@@ -64,6 +66,34 @@ func NewAuthority(name string) (*Authority, error) {
 	}
 
 	return a, nil
+}
+
+// ProjectAuthority returns the certificate authority kept in an Incus project, creating it if needed.
+func ProjectAuthority(client incus.InstanceServer, projectName string) (*Authority, error) {
+	project, etag, err := client.GetProject(projectName)
+	if err != nil {
+		return nil, err
+	}
+
+	// The project configuration is available to all cluster members.
+	if project.Config["user.pki.ca_cert"] != "" {
+		return LoadAuthority([]byte(project.Config["user.pki.ca_cert"]), []byte(project.Config["user.pki.ca_key"]))
+	}
+
+	ca, err := NewAuthority("IncusOS deployment CA")
+	if err != nil {
+		return nil, err
+	}
+
+	project.Config["user.pki.ca_cert"] = string(ca.Cert)
+	project.Config["user.pki.ca_key"] = string(ca.Key)
+
+	err = client.UpdateProject(projectName, project.ProjectPut, etag)
+	if err != nil {
+		return nil, err
+	}
+
+	return ca, nil
 }
 
 // LoadAuthority loads an existing certificate authority.
