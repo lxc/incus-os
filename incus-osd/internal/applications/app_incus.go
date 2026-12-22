@@ -25,6 +25,7 @@ import (
 	"github.com/lxc/incus-os/incus-osd/internal/rest/response"
 	"github.com/lxc/incus-os/incus-osd/internal/reverseproxy"
 	"github.com/lxc/incus-os/incus-osd/internal/seed"
+	"github.com/lxc/incus-os/incus-osd/internal/sso"
 	"github.com/lxc/incus-os/incus-osd/internal/storage"
 	"github.com/lxc/incus-os/incus-osd/internal/systemd"
 )
@@ -65,11 +66,27 @@ func (a *incus) Action(ctx context.Context, data api.ApplicationAction) error {
 	case "ovn-refresh-images":
 		return ovn.RefreshOCIImages(ctx, data.Config)
 	case "reverse-proxy-configure":
-		return reverseproxy.ConfigureProxy(ctx, data.Config)
+		err := reverseproxy.ConfigureProxy(ctx, data.Config)
+		if err != nil {
+			return err
+		}
+
+		// The services need to know where they are now exposed.
+		return sso.Sync(ctx)
 	case "reverse-proxy-initialize":
 		return reverseproxy.InitializeProxy(ctx, data.Config)
 	case "reverse-proxy-refresh-images":
-		return reverseproxy.RefreshOCIImages(ctx, data.Config)
+		err := reverseproxy.RefreshOCIImages(ctx, data.Config)
+		if err != nil {
+			return err
+		}
+
+		// The addresses of the proxy may have changed.
+		return sso.Sync(ctx)
+	case "sso-initialize":
+		return sso.Initialize(ctx, data.Config)
+	case "sso-refresh-images":
+		return sso.RefreshOCIImages(ctx, data.Config)
 	default:
 		return errors.New("unsupported action '" + data.Action + "'")
 	}
@@ -230,6 +247,14 @@ func (a *incus) Get(ctx context.Context) (any, error) {
 	}
 
 	a.state.Applications.Incus.State.Services.ReverseProxy = *reverseProxyState
+
+	// Update the managed single sign-on service state.
+	ssoState, err := sso.GetServiceState(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	a.state.Applications.Incus.State.Services.SSO = *ssoState
 
 	return a.state.Applications.Incus, nil
 }
