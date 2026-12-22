@@ -57,6 +57,9 @@ The proxy needs a stable address. Unless static addresses are provided, the cont
 | -------- | ---------------------------- | ----------------------------------------- |
 | Homepage | Ports 80 and 443             | `example.net`, HTTP redirected to HTTPS   |
 | Incus    | Port 8443                    | `incus.example.net` and port 8443         |
+| SSO      | Port 9000                    | `sso.example.net`                         |
+
+SSO is the optional [single sign-on service](./incus-single-sign-on.md).
 
 Ports from 9000 are reserved for services which don't keep a port of their own once a domain is configured.
 

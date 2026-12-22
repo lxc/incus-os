@@ -13,4 +13,5 @@ Creating an OVN cluster </tutorials/network-create-ovn-cluster>
 Creating a reverse proxy </tutorials/network-create-reverse-proxy>
 Emergency Procedure for a Lost Client Certificate </tutorials/emergency-procedure-lost-client-certificate>
 Creating an Incus cluster </tutorials/incus-cluster>
+Setting up single sign-on </tutorials/incus-single-sign-on>
 ```
