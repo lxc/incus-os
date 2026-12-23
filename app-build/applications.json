@@ -220,7 +220,7 @@
     },
     "nvidia-driver": {
         "version": "620.70.10",
-        "repo": "https://us.download.nvidia.com/tesla/",
+        "repo": "https://developer.download.nvidia.com/compute/nvidia-driver/",
         "strip": false,
         "build_targets": [],
         "install_targets": [
