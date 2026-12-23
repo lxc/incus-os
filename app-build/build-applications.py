@@ -306,7 +306,7 @@ def download_extract_nvidia_driver(artifact, directory, version):
     if artifact != NVIDIA_DRIVER:
         raise Exception("Only the NVIDIA driver can be built from a self-extracting installer")
 
-    url = "https://us.download.nvidia.com/tesla/%s/NVIDIA-Linux-%s-%s.run" % (version, MACHINE, version)
+    url = "https://developer.download.nvidia.com/compute/nvidia-driver/%s/local_installers/NVIDIA-Linux-%s-%s.run" % (version, MACHINE, version)
 
     # Skip the download if the right version is already extracted
     version_file = os.path.join(directory, ".app-build-version")
