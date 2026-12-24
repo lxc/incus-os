@@ -80,8 +80,16 @@ func ApplyNetworkConfiguration(ctx context.Context, s *state.State, networkCfg *
 		return err
 	}
 
+	// A missing network device shouldn't prevent the system from starting.
+	missingDevices := []string{}
+	allPresent := true
+
+	if isDaemonStartup {
+		missingDevices, allPresent = getMissingDevices(ctx, networkCfg)
+	}
+
 	// Now, perform a strict validation of the new network configuration before proceeding.
-	err = ValidateNetworkConfiguration(ctx, networkCfg, true)
+	err = ValidateNetworkConfiguration(ctx, networkCfg, allPresent)
 	if err != nil {
 		return err
 	}
@@ -102,7 +110,9 @@ func ApplyNetworkConfiguration(ctx context.Context, s *state.State, networkCfg *
 	// Determine if any new physical devices (starting with "_p") will be added. Later
 	// after generating the new network configuration files we will need to wait until
 	// the new devices are properly renamed by udev.
-	expectedNewPhysicalDevices := getExpectedNewPhysicalDevices(ctx, networkCfg)
+	expectedNewPhysicalDevices := slices.DeleteFunc(getExpectedNewPhysicalDevices(ctx, networkCfg), func(dev expPhysDev) bool {
+		return hwaddrExists(dev.Hwaddr) != nil
+	})
 
 	// Update the state before (re)generating networking configuration.
 	s.System.Network.Config = networkCfg
@@ -171,7 +181,7 @@ func ApplyNetworkConfiguration(ctx context.Context, s *state.State, networkCfg *
 	}
 
 	// Wait for the network to apply.
-	err = waitForNetworkOnline(ctx, networkCfg, timeout)
+	err = waitForNetworkOnline(ctx, networkCfg, missingDevices, timeout)
 	if err != nil {
 		return err
 	}
@@ -1359,7 +1369,7 @@ func waitForUdevInterfaceRename(ctx context.Context, expectedInterfaces []expPhy
 
 // waitForNetworkOnline waits up to a provided timeout for configured network interfaces,
 // bonds, and vlans to configure their IP address(es) and come online.
-func waitForNetworkOnline(ctx context.Context, networkCfg *api.SystemNetworkConfig, timeout time.Duration) error {
+func waitForNetworkOnline(ctx context.Context, networkCfg *api.SystemNetworkConfig, missingDevices []string, timeout time.Duration) error {
 	isOnline := func(name string) (bool, bool) {
 		output, err := subprocess.RunCommandContext(ctx, "networkctl", "status", resolveBridge(name))
 		if err != nil {
@@ -1383,7 +1393,7 @@ func waitForNetworkOnline(ctx context.Context, networkCfg *api.SystemNetworkConf
 
 	for _, i := range networkCfg.Interfaces {
 		// Link-local addresses do not count: GetIPAddresses ignores them.
-		if !hasRoutableAddress(i.Addresses) {
+		if !hasRoutableAddress(i.Addresses) || slices.Contains(missingDevices, i.Name) {
 			continue
 		}
 
@@ -1396,7 +1406,7 @@ func waitForNetworkOnline(ctx context.Context, networkCfg *api.SystemNetworkConf
 
 	for _, b := range networkCfg.Bonds {
 		// Link-local addresses do not count: GetIPAddresses ignores them.
-		if !hasRoutableAddress(b.Addresses) {
+		if !hasRoutableAddress(b.Addresses) || slices.Contains(missingDevices, b.Name) {
 			continue
 		}
 
@@ -1409,7 +1419,7 @@ func waitForNetworkOnline(ctx context.Context, networkCfg *api.SystemNetworkConf
 
 	for _, v := range networkCfg.VLANs {
 		// Link-local addresses do not count: GetIPAddresses ignores them.
-		if !hasRoutableAddress(v.Addresses) {
+		if !hasRoutableAddress(v.Addresses) || slices.Contains(missingDevices, v.Parent) {
 			continue
 		}
 
@@ -2529,6 +2539,46 @@ func getExpectedNewPhysicalDevices(ctx context.Context, config *api.SystemNetwor
 	}
 
 	return ret
+}
+
+// getMissingDevices returns the interfaces and bonds without any physical device, and whether all devices are present.
+func getMissingDevices(ctx context.Context, config *api.SystemNetworkConfig) ([]string, bool) {
+	missing := []string{}
+	allPresent := true
+
+	for _, iface := range config.Interfaces {
+		if hwaddrExists(iface.Hwaddr) == nil {
+			continue
+		}
+
+		slog.WarnContext(ctx, "Configured network interface is missing", "name", iface.Name, "hwaddr", iface.Hwaddr)
+
+		allPresent = false
+
+		missing = append(missing, iface.Name)
+	}
+
+	for _, bond := range config.Bonds {
+		present := 0
+
+		for _, member := range bond.Members {
+			if hwaddrExists(member) == nil {
+				present++
+
+				continue
+			}
+
+			slog.WarnContext(ctx, "Configured network bond member is missing", "name", bond.Name, "hwaddr", member)
+
+			allPresent = false
+		}
+
+		if present == 0 {
+			missing = append(missing, bond.Name)
+		}
+	}
+
+	return missing, allPresent
 }
 
 func mangleUSBNICs(config *api.SystemNetworkConfig) {
