@@ -447,6 +447,8 @@
         "repo": "https://github.com/FuturFusion/operations-center.git",
         "build_targets": [
             [
+                "-tags",
+                "libsqlite3",
                 "./cmd/operations-centerd"
             ],
             [
