@@ -41,6 +41,7 @@ jobs:
             binutils \
             debian-archive-keyring \
             devscripts \
+            libcowsql-dev \
             libnbd-dev \
             make \
             mtools \

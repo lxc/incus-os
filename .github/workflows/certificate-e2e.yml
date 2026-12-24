@@ -39,6 +39,7 @@ jobs:
             efitools \
             gdisk \
             genisoimage \
+            libcowsql-dev \
             libnbd-dev \
             make \
             mtools \

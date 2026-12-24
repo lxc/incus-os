@@ -96,6 +96,7 @@ jobs:
             debian-archive-keyring \
             devscripts \
             efitools \
+            libcowsql-dev \
             libnbd-dev \
             make \
             mtools \
