@@ -176,6 +176,9 @@ func ApplyNetworkConfiguration(ctx context.Context, s *state.State, networkCfg *
 		return err
 	}
 
+	// Keep the host MAC addresses on the bridge side of their veth devices.
+	pinHostMACs(ctx, networkCfg)
+
 	// Wait for network services (currently DNS and NTP) to become available unless
 	// IgnoreServiceChecks is set to true in the network configuration.
 	if !networkCfg.IgnoreServiceChecks {
@@ -1523,6 +1526,81 @@ func waitForSystemdTimesyncd(ctx context.Context, timeout time.Duration) error {
 		}
 
 		time.Sleep(500 * time.Millisecond)
+	}
+}
+
+// hostFDBPin is a bridge FDB entry for a host MAC address on the bridge side of its veth device.
+type hostFDBPin struct {
+	Device string
+	Hwaddr string
+	VLANs  []int
+}
+
+// getHostFDBPins returns the FDB entries needed to keep the host MAC addresses on their veth devices.
+func getHostFDBPins(networkCfg *api.SystemNetworkConfig) []hostFDBPin {
+	pins := []hostFDBPin{}
+
+	add := func(name string, hwaddr string, additionalVLANTags []int) {
+		// Untagged host traffic uses the default VLAN 1 of the port, which networkd keeps.
+		vlans := []int{1}
+
+		for _, tag := range getVLANTags(name, additionalVLANTags, networkCfg.VLANs) {
+			if tag != 1 {
+				vlans = append(vlans, tag)
+			}
+		}
+
+		pins = append(pins, hostFDBPin{
+			Device: "_i" + strings.ToLower(strings.ReplaceAll(hwaddr, ":", "")),
+			Hwaddr: hwaddr,
+			VLANs:  vlans,
+		})
+	}
+
+	for _, i := range networkCfg.Interfaces {
+		add(i.Name, i.Hwaddr, i.VLANTags)
+	}
+
+	for _, b := range networkCfg.Bonds {
+		hwaddr := b.Hwaddr
+		if hwaddr == "" {
+			hwaddr = b.Members[0]
+		}
+
+		add(b.Name, hwaddr, b.VLANTags)
+	}
+
+	return pins
+}
+
+// pinHostMACs keeps host MAC addresses shared with another device (such as Intel AMT) from being learned on the physical port.
+func pinHostMACs(ctx context.Context, networkCfg *api.SystemNetworkConfig) {
+	for _, pin := range getHostFDBPins(networkCfg) {
+		_, err := os.Stat("/sys/class/net/" + pin.Device)
+		if err != nil {
+			slog.DebugContext(ctx, "Skipping host MAC address pin for missing device", "interface", pin.Device)
+
+			continue
+		}
+
+		for _, vlan := range pin.VLANs {
+			// The device may not have its bridge and VLAN configuration yet.
+			for range 10 {
+				_, err = subprocess.RunCommandContext(ctx, "bridge", "fdb", "replace", pin.Hwaddr, "dev", pin.Device, "master", "static", "sticky", "vlan", strconv.Itoa(vlan))
+				if err == nil || ctx.Err() != nil {
+					break
+				}
+
+				select {
+				case <-ctx.Done():
+				case <-time.After(500 * time.Millisecond):
+				}
+			}
+
+			if err != nil {
+				slog.WarnContext(ctx, "Unable to pin host MAC address", "interface", pin.Device, "vlan", vlan, "err", err)
+			}
+		}
 	}
 }
 
