@@ -28,7 +28,7 @@ for MP in $(dmsetup ls --target multipath | cut -f1); do
     # Attempt to unlock root partition.
     if [ -e "/dev/mapper/${MP}-part9" ]; then
         # Unlock root partition, which will be automatically detected and then mounted.
-        systemd-cryptsetup attach "root" "/dev/mapper/${MP}-part10" "" "tpm2-device=auto,tpm2-measure-pcr=yes,tries=0"
+        systemd-cryptsetup attach "root" "/dev/mapper/${MP}-part10" "" "tpm2-device=auto,tpm2-measure-pcr=yes,tries=0,password-echo=yes"
     fi
 
     break
