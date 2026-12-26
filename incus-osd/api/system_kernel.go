@@ -13,7 +13,11 @@ type SystemKernelConfig struct {
 
 // SystemKernelConfigZFS holds ZFS-specific kernel configuration.
 type SystemKernelConfigZFS struct {
-	ARCMaxSize string `json:"arc_max_size,omitempty" yaml:"arc_max_size,omitempty"`
+	ARCMaxSize              string `json:"arc_max_size,omitempty"                yaml:"arc_max_size,omitempty"`
+	VdevAsyncReadMaxActive  int    `json:"vdev_async_read_max_active,omitempty"  yaml:"vdev_async_read_max_active,omitempty"`
+	VdevAsyncWriteMaxActive int    `json:"vdev_async_write_max_active,omitempty" yaml:"vdev_async_write_max_active,omitempty"`
+	VdevSyncReadMaxActive   int    `json:"vdev_sync_read_max_active,omitempty"   yaml:"vdev_sync_read_max_active,omitempty"`
+	VdevSyncWriteMaxActive  int    `json:"vdev_sync_write_max_active,omitempty"  yaml:"vdev_sync_write_max_active,omitempty"`
 }
 
 // SystemKernelConfigCPU holds CPU-specific kernel configuration.
