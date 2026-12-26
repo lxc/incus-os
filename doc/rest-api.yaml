@@ -3611,6 +3611,22 @@ definitions:
       arc_max_size:
         type: string
         x-go-name: ARCMaxSize
+      vdev_async_read_max_active:
+        type: integer
+        format: int64
+        x-go-name: VdevAsyncReadMaxActive
+      vdev_async_write_max_active:
+        type: integer
+        format: int64
+        x-go-name: VdevAsyncWriteMaxActive
+      vdev_sync_read_max_active:
+        type: integer
+        format: int64
+        x-go-name: VdevSyncReadMaxActive
+      vdev_sync_write_max_active:
+        type: integer
+        format: int64
+        x-go-name: VdevSyncWriteMaxActive
     x-go-package: github.com/lxc/incus-os/incus-osd/api
   SystemKernelState:
     type: object
