@@ -37,13 +37,21 @@ func ApplyKernelConfiguration(ctx context.Context, config api.SystemKernelConfig
 		return err
 	}
 
-	// Update the transparent hugepages mode.
+	// Update the transparent hugepages mode and the GPU memory limit.
+	gpuMemoryLimit := ""
 	transparentHugepages := ""
+
 	if config.Memory != nil {
+		gpuMemoryLimit = config.Memory.GPUMemoryLimit
 		transparentHugepages = config.Memory.TransparentHugepages
 	}
 
 	err = applyTransparentHugepages(transparentHugepages)
+	if err != nil {
+		return err
+	}
+
+	err = applyGPUMemoryLimit(gpuMemoryLimit)
 	if err != nil {
 		return err
 	}
