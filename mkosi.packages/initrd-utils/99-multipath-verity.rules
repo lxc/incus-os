@@ -1,0 +1,2 @@
+# Provide the root hash signature for /usr partitions on multipath devices.
+ACTION!="remove", SUBSYSTEM=="block", ENV{DM_UUID}=="part*-mpath-*", ENV{ID_PART_ENTRY_TYPE}=="8484680c-9521-48c6-9c11-b0720656f69e|b0e01050-ee5f-4390-949a-9101b17104e9", IMPORT{program}="/usr/bin/initrd-multipath-verity.sh"
