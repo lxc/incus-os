@@ -48,6 +48,10 @@ The following configuration options can be set:
 
 * `zfs`: Change ZFS-specific settings.
    * `arc_max_size`: Optional; a human-readable string such as "8GiB" that defines the maximum size of the ZFS ARC. When unset or "0", the ZFS default is used. IncusOS will attempt to immediately apply this change without requiring a reboot.
+   * `vdev_async_read_max_active`: Optional; the maximum number of asynchronous reads, such as read-ahead, that ZFS issues to each drive at once. Must be at least `1`. When unset, the ZFS default is used. Removing it only takes effect on the next boot.
+   * `vdev_async_write_max_active`: Optional; the maximum number of asynchronous writes, such as buffered writes, that ZFS issues to each drive at once. Must be at least `2`. When unset, the ZFS default is used. Removing it only takes effect on the next boot.
+   * `vdev_sync_read_max_active`: Optional; the maximum number of synchronous reads that ZFS issues to each drive at once. Must be at least `10`. When unset, the ZFS default is used. Removing it only takes effect on the next boot.
+   * `vdev_sync_write_max_active`: Optional; the maximum number of synchronous writes that ZFS issues to each drive at once. Must be at least `10`. When unset, the ZFS default is used. Removing it only takes effect on the next boot.
 
 ## State
 

@@ -520,10 +520,40 @@ func updateZFSConfig(config *api.SystemKernelConfigZFS) error {
 		}
 	}
 
+	// Check the requested queue depth limits against the ZFS minimum for each I/O class.
+	queueLimits := []struct {
+		name    string
+		value   int
+		minimum int
+	}{
+		{"vdev_async_read_max_active", config.VdevAsyncReadMaxActive, 1},
+		{"vdev_async_write_max_active", config.VdevAsyncWriteMaxActive, 2},
+		{"vdev_sync_read_max_active", config.VdevSyncReadMaxActive, 10},
+		{"vdev_sync_write_max_active", config.VdevSyncWriteMaxActive, 10},
+	}
+
+	for _, limit := range queueLimits {
+		if limit.value != 0 && limit.value < limit.minimum {
+			return fmt.Errorf("ZFS %s cannot be lower than %d", limit.name, limit.minimum)
+		}
+	}
+
 	// Apply to the running module (a value of 0 resets to the ZFS default).
 	err := os.WriteFile("/sys/module/zfs/parameters/zfs_arc_max", fmt.Appendf(nil, "%d\n", arcMax), 0o644)
 	if err != nil && !os.IsNotExist(err) {
 		return err
+	}
+
+	// The ZFS defaults may change over time, so only set the limits when asked to.
+	for _, limit := range queueLimits {
+		if limit.value == 0 {
+			continue
+		}
+
+		err := os.WriteFile("/sys/module/zfs/parameters/zfs_"+limit.name, fmt.Appendf(nil, "%d\n", limit.value), 0o644)
+		if err != nil && !os.IsNotExist(err) {
+			return err
+		}
 	}
 
 	return nil
