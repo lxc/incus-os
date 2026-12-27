@@ -67,10 +67,8 @@ microcode-metapackage-deb-package:
 
 .PHONY: static-analysis
 static-analysis:
-ifeq ($(shell command -v go-licenses),)
+ifeq "$(INCUSOS_OFFLINE)" ""
 	(cd / ; $(GO) install -v -x github.com/google/go-licenses@latest)
-endif
-ifeq ($(shell command -v golangci-lint),)
 	curl -sSfL https://golangci-lint.run/install.sh | sh -s -- -b $$($(GO) env GOPATH)/bin
 endif
 
@@ -265,6 +263,10 @@ test-update-sb-keys:
 
 .PHONY: update-gomod
 update-gomod:
+ifneq "$(INCUSOS_OFFLINE)" ""
+	@echo "The update-gomod target cannot be run in offline mode."
+	exit 1
+endif
 	cd incus-osd && go get -t -v -u ./...
 	cd incus-osd && go get tailscale.com@v1.102.5
 	cd incus-osd && go get github.com/spf13/pflag@v1.0.10
@@ -277,7 +279,9 @@ update-app-versions:
 
 .PHONY: update-api
 update-api:
-	$(GO) install -v -x github.com/go-swagger/go-swagger/cmd/swagger@master
+ifeq "$(INCUSOS_OFFLINE)" ""
+	(cd / ; $(GO) install -v -x github.com/go-swagger/go-swagger/cmd/swagger@master)
+endif
 	swagger generate spec -o doc/rest-api.yaml -w ./incus-osd/cmd/incus-osd -m -x github.com/lxc/incus/v7 -x github.com/FuturFusion/migration-manager -x github.com/FuturFusion/operations-center
 
 .PHONY: doc-setup
