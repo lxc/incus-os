@@ -3524,6 +3524,9 @@ definitions:
     type: object
     title: SystemKernelConfigMemory holds memory-specific kernel configuration.
     properties:
+      gpu_memory_limit:
+        type: string
+        x-go-name: GPUMemoryLimit
       numa_balancing:
         type: string
         x-go-name: NUMABalancing
