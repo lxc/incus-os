@@ -538,7 +538,7 @@ func updateZFSConfig(config *api.SystemKernelConfigZFS) error {
 		}
 	}
 
-	// Apply to the running module (a value of 0 resets to the ZFS default).
+	// Apply to the running module (a value of 0 only restores the ZFS default on the next boot).
 	err := os.WriteFile("/sys/module/zfs/parameters/zfs_arc_max", fmt.Appendf(nil, "%d\n", arcMax), 0o644)
 	if err != nil && !os.IsNotExist(err) {
 		return err
