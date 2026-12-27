@@ -1053,6 +1053,29 @@ func TestVLANTags(t *testing.T) {
 	require.Equal(t, []int{10, 20, 100}, getVLANTags("uplink", []int{100, 20}, vlans))
 }
 
+func TestHostFDBPins(t *testing.T) {
+	t.Parallel()
+
+	cfg := &api.SystemNetworkConfig{
+		Interfaces: []api.SystemNetworkInterface{
+			{Name: "uplink", Hwaddr: "AA:BB:CC:DD:EE:01"},
+			{Name: "storage", Hwaddr: "AA:BB:CC:DD:EE:02", VLANTags: []int{50}},
+		},
+		Bonds: []api.SystemNetworkBond{
+			{Name: "bond0", Members: []string{"AA:BB:CC:DD:EE:03", "AA:BB:CC:DD:EE:04"}},
+		},
+		VLANs: []api.SystemNetworkVLAN{
+			{Name: "vlan20", Parent: "storage", ID: 20},
+		},
+	}
+
+	require.Equal(t, []hostFDBPin{
+		{Device: "_iaabbccddee01", Hwaddr: "AA:BB:CC:DD:EE:01", VLANs: []int{1}},
+		{Device: "_iaabbccddee02", Hwaddr: "AA:BB:CC:DD:EE:02", VLANs: []int{1, 20, 50}},
+		{Device: "_iaabbccddee03", Hwaddr: "AA:BB:CC:DD:EE:03", VLANs: []int{1}},
+	}, getHostFDBPins(cfg))
+}
+
 func TestValidateAdvertiseModes(t *testing.T) {
 	t.Parallel()
 

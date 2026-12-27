@@ -181,9 +181,13 @@ func ApplyNetworkConfiguration(ctx context.Context, s *state.State, networkCfg *
 	}
 
 	// Wait for the network to apply.
-	err = waitForNetworkOnline(ctx, networkCfg, missingDevices, timeout)
-	if err != nil {
-		return err
+	onlineErr := waitForNetworkOnline(ctx, networkCfg, missingDevices, timeout)
+
+	// Keep the host MAC addresses on the bridge side of their veth devices, even if the network isn't online.
+	pinHostMACs(ctx, networkCfg)
+
+	if onlineErr != nil {
+		return onlineErr
 	}
 
 	// Wait for network services (currently DNS and NTP) to become available unless
@@ -1533,6 +1537,84 @@ func waitForSystemdTimesyncd(ctx context.Context, timeout time.Duration) error {
 		}
 
 		time.Sleep(500 * time.Millisecond)
+	}
+}
+
+// hostFDBPin is a bridge FDB entry for a host MAC address on the bridge side of its veth device.
+type hostFDBPin struct {
+	Device string
+	Hwaddr string
+	VLANs  []int
+}
+
+// newHostFDBPin returns the FDB entry for the host MAC address of an interface or bond.
+func newHostFDBPin(name string, hwaddr string, additionalVLANTags []int, vlans []api.SystemNetworkVLAN) hostFDBPin {
+	// Untagged host traffic uses the default VLAN 1 of the port, which networkd keeps.
+	pin := hostFDBPin{
+		Device: "_i" + strings.ToLower(strings.ReplaceAll(hwaddr, ":", "")),
+		Hwaddr: hwaddr,
+		VLANs:  []int{1},
+	}
+
+	for _, tag := range getVLANTags(name, additionalVLANTags, vlans) {
+		if tag != 1 {
+			pin.VLANs = append(pin.VLANs, tag)
+		}
+	}
+
+	return pin
+}
+
+// getHostFDBPins returns the FDB entries needed to keep the host MAC addresses on their veth devices.
+func getHostFDBPins(networkCfg *api.SystemNetworkConfig) []hostFDBPin {
+	pins := make([]hostFDBPin, 0, len(networkCfg.Interfaces)+len(networkCfg.Bonds))
+
+	for _, i := range networkCfg.Interfaces {
+		pins = append(pins, newHostFDBPin(i.Name, i.Hwaddr, i.VLANTags, networkCfg.VLANs))
+	}
+
+	for _, b := range networkCfg.Bonds {
+		hwaddr := b.Hwaddr
+		if hwaddr == "" {
+			hwaddr = b.Members[0]
+		}
+
+		pins = append(pins, newHostFDBPin(b.Name, hwaddr, b.VLANTags, networkCfg.VLANs))
+	}
+
+	return pins
+}
+
+// apply adds the FDB entries, retrying as networkd may still be setting up the device.
+func (p hostFDBPin) apply(ctx context.Context) {
+	for _, vlan := range p.VLANs {
+		var err error
+
+		for range 10 {
+			_, err = subprocess.RunCommandContext(ctx, "bridge", "fdb", "replace", p.Hwaddr, "dev", p.Device, "master", "static", "sticky", "vlan", strconv.Itoa(vlan))
+			if err == nil || ctx.Err() != nil {
+				break
+			}
+
+			select {
+			case <-ctx.Done():
+			case <-time.After(500 * time.Millisecond):
+			}
+		}
+
+		if err != nil {
+			slog.WarnContext(ctx, "Unable to pin host MAC address", "interface", p.Device, "vlan", vlan, "err", err)
+
+			// The other VLANs would fail the same way.
+			return
+		}
+	}
+}
+
+// pinHostMACs keeps host MAC addresses shared with another device (such as Intel AMT) from being learned on the physical port.
+func pinHostMACs(ctx context.Context, networkCfg *api.SystemNetworkConfig) {
+	for _, pin := range getHostFDBPins(networkCfg) {
+		pin.apply(ctx)
 	}
 }
 
