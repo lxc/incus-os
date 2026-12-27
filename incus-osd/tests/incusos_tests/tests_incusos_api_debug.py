@@ -16,10 +16,10 @@ def TestIncusOSAPIDebug(install_image):
         if result["status_code"] != 200:
             raise IncusOSException("unexpected status code %d: %s" % (result["error_code"], result["error"]))
 
-        if len(result["metadata"]) != 9:
-            raise IncusOSException("expected nine debug endpoints")
+        if len(result["metadata"]) != 11:
+            raise IncusOSException("expected eleven debug endpoints")
 
-        for endpoint in ["/1.0/debug/kernel", "/1.0/debug/log", "/1.0/debug/lvm", "/1.0/debug/network", "/1.0/debug/processes", "/1.0/debug/report", "/1.0/debug/:run-script", "/1.0/debug/secureboot", "/1.0/debug/storage"]:
+        for endpoint in ["/1.0/debug/interrupts", "/1.0/debug/kernel", "/1.0/debug/log", "/1.0/debug/lvm", "/1.0/debug/network", "/1.0/debug/power", "/1.0/debug/processes", "/1.0/debug/report", "/1.0/debug/:run-script", "/1.0/debug/secureboot", "/1.0/debug/storage"]:
             if endpoint not in result["metadata"]:
                 raise IncusOSException(f"missing expected endpoint {endpoint}")
 

@@ -243,6 +243,10 @@ class IncusTestVM:
             else:
                 raise Excpetion("can only send a string or bytes in the request body")
 
+        # Default to JSON for requests which may carry a body.
+        if content_type is None and method != "GET":
+            content_type = "application/json"
+
         if content_type is not None:
             args.append("-H")
             args.append("Content-Type: "+ content_type)
@@ -286,18 +290,17 @@ class IncusTestVM:
         result = self.RunCommand("cryptsetup", "luksDump", "/dev/disk/by-id/" + device + "-part10")
         root_result = str(result.stdout) + str(result.stderr)
 
+        # The amount of padding after the field names differs between systemd releases.
+        hash_pcrs = "7+15"
+        all_pcrs = "7+11+15"
+
         if secureboot_disabled:
-            if "tpm2-hash-pcrs:   4+7+12+15" not in swap_result or "tpm2-pubkey-pcrs: 11" not in swap_result:
-                raise IncusOSException("LUKS swap partition not properly bound to PCRs 4+7+11+12+15")
+            hash_pcrs = "4+7+12+15"
+            all_pcrs = "4+7+11+12+15"
 
-            if "tpm2-hash-pcrs:   4+7+12+15" not in root_result or "tpm2-pubkey-pcrs: 11" not in root_result:
-                raise IncusOSException("LUKS root partition not properly bound to PCRs 4+7+11+12+15")
-        else:
-            if "tpm2-hash-pcrs:   7+15" not in swap_result or "tpm2-pubkey-pcrs: 11" not in swap_result:
-                raise IncusOSException("LUKS swap partition not properly bound to PCRs 7+11+15")
-
-            if "tpm2-hash-pcrs:   7+15" not in root_result or "tpm2-pubkey-pcrs: 11" not in root_result:
-                raise IncusOSException("LUKS root partition not properly bound to PCRs 7+11+15")
+        for name, output in [("swap", swap_result), ("root", root_result)]:
+            if not re.search(r"tpm2-hash-pcrs:\s+" + re.escape(hash_pcrs) + r"\\n", output) or not re.search(r"tpm2-pubkey-pcrs:\s+11\\n", output):
+                raise IncusOSException("LUKS " + name + " partition not properly bound to PCRs " + all_pcrs)
 
 class IncusTestNetwork:
     def __init__(self, dns_mode="managed", mtu=1500):
