@@ -4,10 +4,14 @@ import time
 
 from .incus_test_vm import IncusTestVM, IncusOSException, util
 
+# The upgrade tests go from the previous daily release to the current one.
+UPDATE_SEED = """{"channel":"daily"}"""
+
 def TestBaselineUpgrade(install_image):
     test_name = "baseline-upgrade"
     test_seed = {
-        "install.json": "{}"
+        "install.json": "{}",
+        "update.json": UPDATE_SEED
     }
 
     test_image, os_name, os_version, client_cert_name = util._prepare_test_image(install_image, test_seed)
@@ -29,7 +33,7 @@ def TestBaselineUpgrade(install_image):
         vm.WaitExpectedLog("incus-osd", "Auto-generating encryption recovery key, this may take a few seconds")
         vm.WaitExpectedLog("incus-osd", "Upgrading LUKS TPM PCR bindings, this may take a few seconds")
         vm.WaitExpectedLog("incus-osd", "Downloading application update")
-        match = vm.WaitExpectedLog("incus-osd", "Downloading OS update channel=stable version=(\\d+)", regex=True)
+        match = vm.WaitExpectedLog("incus-osd", "Downloading OS update channel=daily version=(\\d+)", regex=True)
         new_version = match.group(1)
         vm.WaitExpectedLog("incus-osd", "Applying OS update version="+new_version)
 
@@ -44,6 +48,7 @@ def TestBaselineUpgradeOSOnly(install_image):
     test_name = "baseline-upgrade-os-only"
     test_seed = {
         "install.json": "{}",
+        "update.json": UPDATE_SEED,
         "provider.json": """{"name":"debug"}"""
     }
 
@@ -81,7 +86,7 @@ def TestBaselineUpgradeOSOnly(install_image):
         if result["status_code"] != 200:
             raise IncusOSException("unexpected status code %d: %s" % (result["error_code"], result["error"]))
 
-        match = vm.WaitExpectedLog("incus-osd", "Downloading OS update channel=stable version=(\\d+)", regex=True)
+        match = vm.WaitExpectedLog("incus-osd", "Downloading OS update channel=daily version=(\\d+)", regex=True)
         new_version = match.group(1)
         vm.WaitExpectedLog("incus-osd", "Applying OS update version="+new_version)
 
@@ -94,6 +99,7 @@ def TestBaselineUpgradeApplicationOnly(install_image):
     test_name = "baseline-upgrade-application-only"
     test_seed = {
         "install.json": "{}",
+        "update.json": UPDATE_SEED,
         "provider.json": """{"name":"debug"}"""
     }
 
@@ -127,7 +133,7 @@ def TestBaselineUpgradeApplicationOnly(install_image):
                 vm.WaitExpectedLog("incus-osd", "Processing validated update metadata version="+os_version)
                 vm.WaitExpectedLog("incus-osd", "Decompressing and verifying each update file")
                 vm.WaitExpectedLog("incus-osd", "Skipping missing file: 'x86_64/debug.raw.gz")
-                vm.WaitExpectedLog("incus-osd", "Downloading application update application=incus channel=stable version="+os_version)
+                vm.WaitExpectedLog("incus-osd", "Downloading application update application=incus channel=daily version="+os_version)
                 vm.WaitExpectedLog("incus-osd", "Recovery actions completed")
                 vm.WaitExpectedLog("incus-osd", "Auto-generating encryption recovery key, this may take a few seconds")
                 vm.WaitExpectedLog("incus-osd", "Upgrading LUKS TPM PCR bindings, this may take a few seconds")
@@ -149,7 +155,7 @@ def TestBaselineUpgradeApplicationOnly(install_image):
                 if result["status_code"] != 200:
                     raise IncusOSException("unexpected status code %d: %s" % (result["error_code"], result["error"]))
 
-                match = vm.WaitExpectedLog("incus-osd", "Downloading application update application=incus channel=stable version=((?!" + os_version + ")\\d+)", regex=True)
+                match = vm.WaitExpectedLog("incus-osd", "Downloading application update application=incus channel=daily version=((?!" + os_version + ")\\d+)", regex=True)
                 new_version = match.group(1)
                 vm.WaitExpectedLog("incus-osd", "Reloading application name=incus version="+new_version)
 
@@ -162,7 +168,7 @@ def TestBaselineUpgradeApplicationPinning(install_image):
     test_name = "baseline-upgrade-application-pinning"
     test_seed = {
         "install.json": "{}",
-        "install.json": "{}",
+        "update.json": UPDATE_SEED,
         "applications.json": """{"applications":[{"name":"incus"},{"name":"incus-ceph"},{"name":"incus-linstor"},{"name":"openfga"}]}""",
         "provider.json": """{"name":"debug"}"""
     }
@@ -197,10 +203,10 @@ def TestBaselineUpgradeApplicationPinning(install_image):
                 vm.WaitExpectedLog("incus-osd", "Processing validated update metadata version="+os_version)
                 vm.WaitExpectedLog("incus-osd", "Decompressing and verifying each update file")
                 vm.WaitExpectedLog("incus-osd", "Skipping missing file: 'x86_64/debug.raw.gz")
-                vm.WaitExpectedLog("incus-osd", "Downloading application update application=incus channel=stable version="+os_version)
-                vm.WaitExpectedLog("incus-osd", "Downloading application update application=incus-ceph channel=stable version="+os_version)
-                vm.WaitExpectedLog("incus-osd", "Downloading application update application=incus-linstor channel=stable version="+os_version)
-                vm.WaitExpectedLog("incus-osd", "Downloading application update application=openfga channel=stable version="+os_version)
+                vm.WaitExpectedLog("incus-osd", "Downloading application update application=incus channel=daily version="+os_version)
+                vm.WaitExpectedLog("incus-osd", "Downloading application update application=incus-ceph channel=daily version="+os_version)
+                vm.WaitExpectedLog("incus-osd", "Downloading application update application=incus-linstor channel=daily version="+os_version)
+                vm.WaitExpectedLog("incus-osd", "Downloading application update application=openfga channel=daily version="+os_version)
                 vm.WaitExpectedLog("incus-osd", "Recovery actions completed")
                 vm.WaitExpectedLog("incus-osd", "Auto-generating encryption recovery key, this may take a few seconds")
                 vm.WaitExpectedLog("incus-osd", "Upgrading LUKS TPM PCR bindings, this may take a few seconds")
@@ -239,7 +245,7 @@ def TestBaselineUpgradeApplicationPinning(install_image):
                     raise IncusOSException("unexpected status code %d: %s" % (result["error_code"], result["error"]))
 
                 # Should only see an update applied for the incus-linstor application.
-                match = vm.WaitExpectedLog("incus-osd", "Downloading application update application=incus-linstor channel=stable version=((?!" + os_version + ")\\d+)", regex=True)
+                match = vm.WaitExpectedLog("incus-osd", "Downloading application update application=incus-linstor channel=daily version=((?!" + os_version + ")\\d+)", regex=True)
                 new_version = match.group(1)
                 vm.WaitExpectedLog("incus-osd", "Starting application name=incus-linstor version=\\S+ \\["+new_version+"\\]", regex=True)
 
@@ -250,7 +256,7 @@ def TestBaselineUpgradeApplicationPinning(install_image):
                 vm.WaitExpectedLog("incus-osd", "Skipping application update because version pinning is enabled app=incus-ceph")
                 vm.WaitExpectedLog("incus-osd", "Skipping application update because version pinning is enabled app=openfga")
 
-                vm.WaitExpectedLog("incus-osd", "Downloading OS update channel=stable version="+new_version)
+                vm.WaitExpectedLog("incus-osd", "Downloading OS update channel=daily version="+new_version)
                 vm.WaitExpectedLog("incus-osd", "Applying OS update version="+new_version)
 
                 # Wait for the update check to complete, then verify the reported update status.
@@ -308,7 +314,7 @@ def TestBaselineUpgradeApplicationPinning(install_image):
                 if result["status_code"] != 200:
                     raise IncusOSException("unexpected status code %d: %s" % (result["error_code"], result["error"]))
 
-                vm.WaitExpectedLog("incus-osd", "Downloading application update application=incus-ceph channel=stable version="+new_version)
+                vm.WaitExpectedLog("incus-osd", "Downloading application update application=incus-ceph channel=daily version="+new_version)
                 vm.WaitExpectedLog("incus-osd", "Starting application name=incus-ceph version=\\S+ \\["+new_version+"\\]", regex=True)
 
                 result = vm.APIRequest("/1.0/applications/incus-ceph")

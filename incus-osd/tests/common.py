@@ -22,7 +22,7 @@ def _check_deps():
             print("Missing command: " + cmd)
             exit(1)
 
-def _download_images(require_prior_release_stable=True):
+def _download_images():
     os_name = ""
     current_release = None
     prior_release = None
@@ -30,23 +30,17 @@ def _download_images(require_prior_release_stable=True):
 
     IMAGES_SERVER = os.getenv("IMAGES_SERVER", "https://images.linuxcontainers.org")
 
-    # Fetch the current and prior stable release information
+    # Fetch the current and prior release information
     with urllib.request.urlopen(IMAGES_SERVER + "/os/index.json") as url:
         versions = json.loads(url.read().decode())
 
-        # The upgrade tests need a stable release which is older than the latest stable release
-        seen_stable = False
-
+        # The upgrade tests start from the release right before the current one.
         for update in versions["updates"]:
-            is_stable = "stable" in update["channels"]
-
             if current_release is None:
                 current_release = update
-            elif not require_prior_release_stable or (is_stable and seen_stable):
+            else:
                 prior_release = update
                 break
-
-            seen_stable = seen_stable or is_stable
 
         if prior_release is None:
             raise IncusOSException("need at least two published releases")
