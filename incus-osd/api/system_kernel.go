@@ -30,6 +30,7 @@ type SystemKernelConfigConsole struct {
 
 // SystemKernelConfigMemory holds memory-specific kernel configuration.
 type SystemKernelConfigMemory struct {
+	GPUMemoryLimit       string `json:"gpu_memory_limit,omitempty"      yaml:"gpu_memory_limit,omitempty"`
 	NUMABalancing        string `json:"numa_balancing,omitempty"        yaml:"numa_balancing,omitempty"`
 	PersistentHugepages  int    `json:"persistent_hugepages"            yaml:"persistent_hugepages"`
 	TransparentHugepages string `json:"transparent_hugepages,omitempty" yaml:"transparent_hugepages,omitempty"`
