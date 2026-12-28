@@ -47,7 +47,8 @@ def _commonMultipathChecks(vm, os_version, disk):
     vm.AddDevice("multipathdisk1", "disk", "source="+disk, "wwn=0x500577a4300c1e34")
     vm.AddDevice("multipathdisk2", "disk", "source="+disk, "wwn=0x500577a4300c1e34")
 
-    vm.WaitSystemReady(os_version, target="/dev/disk/by-id/scsi-3500577a4300c1e34", agent_timeout=600)
+    # Either path can be picked and only one of them can hold the shared WWN link.
+    vm.WaitSystemReady(os_version, target="/dev/disk/by-(id/scsi-3500577a4300c1e34|path/pci-[0-9a-f:.]+-scsi-0:0:[12]:1)", agent_timeout=600)
 
     # Verify that two of the drives belong to the multipath device. Because symlinks have been
     # overwritten, we can't just check specific drives under /dev/disk/by-id/.

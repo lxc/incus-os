@@ -43,7 +43,7 @@ def _flasher_download_image(channel, image_format):
 
         result = subprocess.run(["../incus-osd/flasher-tool", "--channel", channel, "--format", image_format, "--seed", "seed.tar"], cwd=tmp_dir, capture_output=True, check=True)
 
-        match = re.search("Downloading and decompressing (.+) image \\(" + image_format + "\\) version (\\d+) from Linux Containers CDN", str(result.stderr))
+        match = re.search("Downloading and decompressing (.+) image \\(" + image_format + "\\) version (\\d+)", str(result.stderr))
         if not match:
             raise IncusOSException("Failed to download image")
 

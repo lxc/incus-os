@@ -359,39 +359,55 @@ func GetUnderlyingDevice() (string, error) {
 			continue
 		}
 
-		// We've found the mapped device.
-		if string(dev) == rootDev {
-			// Get the underlying device.
-			members, err := os.ReadDir(filepath.Join(entryPath, "slaves"))
-			if err != nil {
-				return "", err
-			}
-
-			// Read the symlink for the underlying device.
-			path, err := os.Readlink(filepath.Join(entryPath, "slaves", members[0].Name()))
-			if err != nil {
-				return "", err
-			}
-
-			// We're running from a USB stick.
-			if strings.HasPrefix(path, "../../../") {
-				// Drop the last element of the path (the partition), then get the base of the resulting path (the actual device).
-				parentDir, _ := filepath.Split(path)
-
-				return filepath.Join("/dev/", filepath.Base(parentDir)), nil
-			}
-
-			// We're running from a CDROM, its partitions are exposed through a loop device.
-			loopDevice := filepath.Base(filepath.Dir(path))
-
-			backingFile, err := os.ReadFile(filepath.Join("/sys/class/block", loopDevice, "loop", "backing_file"))
-			if err != nil {
-				return "", err
-			}
-
-			// The backing file path is relative to the devtmpfs mount.
-			return filepath.Join("/dev", filepath.Base(strings.TrimSpace(string(backingFile)))), nil
+		// Skip anything but the mapped device.
+		if string(dev) != rootDev {
+			continue
 		}
+
+		// Get the underlying device.
+		members, err := os.ReadDir(filepath.Join(entryPath, "slaves"))
+		if err != nil {
+			return "", err
+		}
+
+		// Read the symlink for the underlying device.
+		path, err := os.Readlink(filepath.Join(entryPath, "slaves", members[0].Name()))
+		if err != nil {
+			return "", err
+		}
+
+		// We're running from a USB stick.
+		if strings.HasPrefix(path, "../../../") {
+			// Drop the last element of the path (the partition), then get the base of the resulting path (the actual device).
+			parentDir, _ := filepath.Split(path)
+
+			return filepath.Join("/dev/", filepath.Base(parentDir)), nil
+		}
+
+		// We're running from a multipath device, its partitions are device mapper devices themselves.
+		if strings.HasPrefix(filepath.Base(path), "dm-") {
+			members, err = os.ReadDir(filepath.Join("/sys/class/block", filepath.Base(path), "slaves"))
+			if err != nil {
+				return "", err
+			}
+
+			if len(members) == 0 {
+				return "", errors.New("unable to determine underlying device")
+			}
+
+			return filepath.Join("/dev/", members[0].Name()), nil
+		}
+
+		// We're running from a CDROM, its partitions are exposed through a loop device.
+		loopDevice := filepath.Base(filepath.Dir(path))
+
+		backingFile, err := os.ReadFile(filepath.Join("/sys/class/block", loopDevice, "loop", "backing_file"))
+		if err != nil {
+			return "", err
+		}
+
+		// The backing file path is relative to the devtmpfs mount.
+		return filepath.Join("/dev", filepath.Base(strings.TrimSpace(string(backingFile)))), nil
 	}
 
 	return "", errors.New("unable to determine underlying device")

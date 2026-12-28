@@ -5,7 +5,7 @@ from incusos_tests import CertificateTests
 
 _check_deps()
 
-prior_image_img, _, _ = _download_images(require_prior_release_stable=False)
+prior_image_img, _, _ = _download_images()
 
 tests = CertificateTests(prior_image_img)
 

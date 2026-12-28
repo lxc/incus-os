@@ -74,8 +74,8 @@ def TestSeedApplictionsGPUSupport(install_image):
         for module in ["amdgpu", "nouveau", "nvidia", "nvidia-drm", "nvidia-uvm"]:
             vm.RunCommand("modinfo", module)
 
-        # The NVIDIA tools and libraries must be usable.
-        vm.RunCommand("nvidia-smi", "--version")
+        # The NVIDIA tools must be usable, nothing more can be run without a GPU.
+        vm.RunCommand("nvidia-smi", "--help")
 
         result = vm.RunCommand("ldconfig", "-p")
         for library in ["libnvidia-ml.so.1", "libEGL_nvidia.so.0"]:
