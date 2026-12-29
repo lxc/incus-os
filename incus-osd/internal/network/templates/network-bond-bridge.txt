@@ -19,6 +19,10 @@ ConfigureWithoutCarrier=yes
 IPv4ReversePathFilter=no
 {{- else}}
 Bridge={{.Bridge}}
+
+[BridgeVLAN]
+PVID=1
+EgressUntagged=1
   {{- range .VLANTags}}
 
 [BridgeVLAN]
