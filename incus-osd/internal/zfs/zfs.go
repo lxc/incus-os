@@ -692,6 +692,29 @@ func UpdateZpool(ctx context.Context, newConfig api.SystemStoragePool) error {
 		}
 	}
 
+	// Verify the existing devices weren't reordered, as devices are matched by position.
+	err = checkDeviceOrder(currentConfig.Devices, newConfig.Devices)
+	if err != nil {
+		return err
+	}
+
+	err = checkDeviceOrder(currentConfig.Log, newConfig.Log)
+	if err != nil {
+		return err
+	}
+
+	err = checkDeviceOrder(currentConfig.Cache, newConfig.Cache)
+	if err != nil {
+		return err
+	}
+
+	if newConfig.Special != nil {
+		err = checkDeviceOrder(currentSpecial, newConfig.Special.Devices)
+		if err != nil {
+			return err
+		}
+	}
+
 	// Perform "local" pool specific checks.
 	if newConfig.Name == "local" {
 		// The only supported pool types are zfs-raid0 or zfs-raid1.
@@ -889,6 +912,18 @@ func partitionLocalPoolDevice(ctx context.Context, device string) (string, error
 	}
 
 	return "", errors.New("timed out waiting for new partition '" + partitionName + "' to appear")
+}
+
+// checkDeviceOrder returns an error if an existing device is listed at a different position.
+func checkDeviceOrder(currentDevices []string, newDevices []string) error {
+	for idx, dev := range newDevices {
+		currentIdx := slices.Index(currentDevices, dev)
+		if currentIdx >= 0 && currentIdx != idx {
+			return errors.New("existing device '" + dev + "' must remain at its current position in the list of devices")
+		}
+	}
+
+	return nil
 }
 
 // updateZpoolHelper applies device changes to the data vdevs, or to the log, cache or special ones when a class is set.
