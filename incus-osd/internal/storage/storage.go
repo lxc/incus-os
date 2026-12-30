@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -872,8 +873,8 @@ func GetStorageInfo(ctx context.Context) (api.SystemStorageState, []api.SystemSt
 		return ret, retPools, err
 	}
 
-	// Populate the Config.State struct.
-	for zpoolName := range zpools.Pools {
+	// Populate the Config.State struct, sorting the pools for a stable result.
+	for _, zpoolName := range slices.Sorted(maps.Keys(zpools.Pools)) {
 		poolConfig, err := getZpoolMembersHelper(ctx, []byte(zpoolOutput), zpoolName)
 		if err != nil {
 			return ret, retPools, err
