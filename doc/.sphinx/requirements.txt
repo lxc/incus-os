@@ -1,7 +1,7 @@
 docutils<0.22
 furo
 gitpython
-linkify-it-py
+linkify-it-py<3
 canonical-sphinx-extensions @ git+https://github.com/canonical/canonical-sphinx-extensions@bc648473619f93fdfefb9ae8becbe7d00dad675a
 myst-parser
 pyspelling
