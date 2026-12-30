@@ -69,6 +69,7 @@ type SystemStoragePool struct {
 	Alignment int `json:"alignment,omitempty" yaml:"alignment,omitempty"`
 
 	// Devices, Cache, Log, and Special can be modified to add/remove/replace devices in the pool.
+	// Devices are matched by position, existing devices must keep their order and new devices go at the end.
 	Devices []string                  `json:"devices"           yaml:"devices"`
 	Cache   []string                  `json:"cache,omitempty"   yaml:"cache,omitempty"`
 	Log     []string                  `json:"log,omitempty"     yaml:"log,omitempty"`

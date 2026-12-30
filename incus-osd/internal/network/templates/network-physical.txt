@@ -15,6 +15,10 @@ Bond=_b{{.Bond}}
 {{- end}}
 {{- if .Bridge}}
 Bridge={{.Bridge}}
+
+[BridgeVLAN]
+PVID=1
+EgressUntagged=1
 {{- end}}
 {{- range .VLANTags}}
 

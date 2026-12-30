@@ -33,6 +33,8 @@ User-defined storage pools are defined in the [`SystemStoragePool` struct](https
 
 ```{warning}
 When specifying devices for a pool, order is important. IncusOS will always return a sorted list which it will use when comparing the list of devices it receives via the API to determine what device(s) to add, remove, or replace in the pool. Put another way, `"devices": ["/dev/sda", "/dev/sdb"]` != `"devices": ["/dev/sdb", "/dev/sda"]`.
+
+Always start from the current pool configuration, keep the existing devices at their current position and add new devices at the end of the list. IncusOS rejects an update which lists an existing device at a different position.
 ```
 
 ```{warning}
@@ -77,7 +79,7 @@ config:
   trim_schedule: "0 0 * * 5"
 ```
 
-Replace failed device `/dev/sdb` in the above example with `/dev/sdh`:
+Replace device `/dev/sdb` in the above example with `/dev/sdh`, while `/dev/sdb` is still a healthy member of the pool:
 
 ```yaml
 config:
@@ -90,6 +92,28 @@ config:
     - "/dev/sdc"
     - "/dev/sdd"
     - "/dev/sde"
+
+    cache:
+    - "/dev/sdf"
+
+    log:
+    - "/dev/sdg"
+  scrub_schedule: "0 0 * * 6"
+```
+
+Replace device `/dev/sdb` in the original example with `/dev/sdh` after `/dev/sdb` has failed. The failed device is then reported in `devices_degraded` rather than in `devices`, so the new device gets added at the end of the list:
+
+```yaml
+config:
+  pools:
+  - name: "mypool"
+    type: "zfs-raidz1"
+
+    devices:
+    - "/dev/sdc"
+    - "/dev/sdd"
+    - "/dev/sde"
+    - "/dev/sdh"
 
     cache:
     - "/dev/sdf"

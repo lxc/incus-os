@@ -5015,7 +5015,9 @@ definitions:
           type: string
         x-go-name: CacheDegraded
       devices:
-        description: Devices, Cache, Log, and Special can be modified to add/remove/replace devices in the pool.
+        description: |-
+          Devices, Cache, Log, and Special can be modified to add/remove/replace devices in the pool.
+          Devices are matched by position, existing devices must keep their order and new devices go at the end.
         type: array
         items:
           type: string
