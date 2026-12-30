@@ -210,26 +210,7 @@ func InitializeCluster(ctx context.Context, config map[string]string) error {
 	}
 
 	//
-	// Configure Incus.
-	//
-
-	server, serverEtag, err := incusClient.GetServer()
-	if err != nil {
-		return err
-	}
-
-	server.Config["network.ovn.northbound_connection"] = c.connection(addresses, "6641")
-	server.Config["network.ovn.ca_cert"] = string(ca.Cert)
-	server.Config["network.ovn.client_cert"] = string(incusCert.Cert)
-	server.Config["network.ovn.client_key"] = string(incusCert.Key)
-
-	err = incusClient.UpdateServer(server.Writable(), serverEtag)
-	if err != nil {
-		return err
-	}
-
-	//
-	// Configure the IncusOS OVN service on each cluster member.
+	// Configure the IncusOS OVN service on each cluster member, Incus needs it to be running.
 	//
 
 	for _, member := range clusterMembers {
@@ -250,6 +231,25 @@ func InitializeCluster(ctx context.Context, config map[string]string) error {
 		} else if resp.StatusCode != http.StatusOK {
 			return errors.New("bad response: " + resp.Error)
 		}
+	}
+
+	//
+	// Configure Incus.
+	//
+
+	server, serverEtag, err := incusClient.GetServer()
+	if err != nil {
+		return err
+	}
+
+	server.Config["network.ovn.northbound_connection"] = c.connection(addresses, "6641")
+	server.Config["network.ovn.ca_cert"] = string(ca.Cert)
+	server.Config["network.ovn.client_cert"] = string(incusCert.Cert)
+	server.Config["network.ovn.client_key"] = string(incusCert.Key)
+
+	err = incusClient.UpdateServer(server.Writable(), serverEtag)
+	if err != nil {
+		return err
 	}
 
 	return nil
