@@ -54,6 +54,24 @@ http:
       tls:
         certResolver: acme
 {{- end }}
+{{- range .Proxied }}
+    {{ .ID }}:
+      entryPoints:
+{{- if $.Domain }}
+        - websecure
+      rule: Host(`{{ .ID }}.{{ $.Domain }}`)
+{{- else }}
+        - {{ .ID }}
+      rule: PathPrefix(`/`)
+{{- end }}
+      service: {{ .ID }}
+{{- if eq $.Certificate "acme" }}
+      tls:
+        certResolver: acme
+{{- else }}
+      tls: {}
+{{- end }}
+{{- end }}
 {{- if .Domain }}
     incus-acme:
       entryPoints:
@@ -86,6 +104,13 @@ http:
       loadBalancer:
         servers:
           - url: "http://{{ .Homepage }}"
+{{- range .Proxied }}
+    {{ .ID }}:
+      loadBalancer:
+        serversTransport: {{ .ID }}
+        servers:
+          - url: "https://{{ .Backend }}"
+{{- end }}
     incus-acme:
       loadBalancer:
         serversTransport: incus-acme
@@ -96,3 +121,9 @@ http:
   serversTransports:
     incus-acme:
       insecureSkipVerify: true
+{{- range .Proxied }}
+    {{ .ID }}:
+      serverName: {{ .ID }}
+      rootCAs:
+        - /etc/traefik/tls/ca.crt
+{{- end }}

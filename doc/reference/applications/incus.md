@@ -85,6 +85,11 @@ A reverse proxy can be deployed in front of Incus with the following actions. Se
 * `reverse-proxy-configure`: Sets the domain and certificate used by the reverse proxy.
 * `reverse-proxy-refresh-images`: Updates the deployed version of the reverse proxy.
 
+A single sign-on service can be deployed behind the reverse proxy with the following actions. See the [single sign-on tutorial](../../tutorials/incus-single-sign-on.md) for their parameters:
+
+* `sso-initialize`: Creates the single sign-on service and configures Incus to use it.
+* `sso-refresh-images`: Updates the deployed version of the single sign-on service.
+
 You can run actions using:
 
 ```

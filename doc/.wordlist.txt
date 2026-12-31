@@ -115,6 +115,7 @@ oddlama
 OEM
 OpenCL
 OpenFGA
+OpenID
 OpenGL
 OpenMetrics
 OpenStack
@@ -152,6 +153,7 @@ SLAAC
 SMART
 SMBIOS
 SSD
+SSO
 struct
 structs
 subnet
