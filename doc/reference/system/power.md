@@ -55,6 +55,9 @@ The following configuration options can be set:
    * `frequency_boosting`: Optional; `enabled` or `disabled` to control CPU frequency boosting, such as Intel Turbo Boost or AMD Core Performance Boost. Only available on systems that support it, in which case the current setting is shown in the state.
    * `max_idle_state`: Optional; the deepest idle state the CPUs may enter, must be one of the idle states listed in `available_idle_states`. Deeper states are disabled, which lowers wake-up latency at the cost of a higher idle power draw.
    * `halt_polling`: Optional; how long, in microseconds, an idle virtual CPU is polled for before its thread is put to sleep, between `0` and `10000`. The kernel default (`200` on `x86_64`, `500` on `aarch64`) is used when unset. A higher value lowers the wake-up latency of virtual machines which wait on short I/O, at the cost of host CPU time. `0` disables polling. Only available on systems that support virtualization, in which case the current value is shown in the state.
+* `pci`: Change the power management configuration of specific PCI devices. Each entry has the following fields:
+   * `pci_address`: The full address of the PCI device, such as `0000:80:1b.4`. The device must be present.
+   * `runtime_power_management`: `enabled` to let the kernel suspend the device when it is idle, or `disabled` to keep it powered on at all times. The current setting and runtime status of each configured device are shown in the state.
 * `screen`: Change screen related power management configuration.
    * `blank_timeout`: Optional; the number of minutes without keyboard input, after which the console screen is turned off; can only be set between 0 and 60. Pressing a key turns the screen back on. Setting it to 0 disables blanking.
 
@@ -84,6 +87,15 @@ Keep the CPUs out of idle states deeper than `C1`:
 config:
   cpu:
     max_idle_state: "C1"
+```
+
+Keep a PCI root port powered on at all times, as can be needed when a device behind it reports errors on wake-up:
+
+```yaml
+config:
+  pci:
+    - pci_address: "0000:80:1b.4"
+      runtime_power_management: "disabled"
 ```
 
 Turn off the screen after 10 minutes without keyboard input:
