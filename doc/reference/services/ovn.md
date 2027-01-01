@@ -10,6 +10,8 @@ The following configuration options can be set:
 
 * `enabled`: If `true`, enable the OVN service.
 
+* `hardware_offload`: If `true`, offload traffic to the network cards supporting it. Changing this setting restarts the virtual switch, which briefly interrupts OVN networking.
+
 * `ic_chassis`: Boolean indicating if the chassis is used as an interconnection gateway.
 
 * `database`: The OVN database that the system should connect to for its configuration.
