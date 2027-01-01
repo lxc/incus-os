@@ -3902,6 +3902,11 @@ definitions:
         items:
           $ref: "#/definitions/SystemNetworkLoopback"
         x-go-name: Loopbacks
+      max_mtu:
+        description: If defined, the highest MTU to use on any device, including the physical devices and bridges.
+        type: integer
+        format: int64
+        x-go-name: MaxMTU
       proxy:
         $ref: "#/definitions/SystemNetworkProxy"
       time:
