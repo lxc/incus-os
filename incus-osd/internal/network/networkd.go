@@ -349,12 +349,17 @@ func ValidateNetworkConfiguration(ctx context.Context, networkCfg *api.SystemNet
 	// To work around this, strip the leading "enx" before validating network interfaces.
 	mangleUSBNICs(networkCfg)
 
-	err := validateInterfaces(ctx, networkCfg.Interfaces, requireValidMAC)
+	err := validateMaxMTU(networkCfg.MaxMTU)
 	if err != nil {
 		return err
 	}
 
-	err = validateBonds(ctx, networkCfg.Bonds, requireValidMAC)
+	err = validateInterfaces(ctx, networkCfg.Interfaces, networkCfg.MaxMTU, requireValidMAC)
+	if err != nil {
+		return err
+	}
+
+	err = validateBonds(ctx, networkCfg.Bonds, networkCfg.MaxMTU, requireValidMAC)
 	if err != nil {
 		return err
 	}
@@ -1631,7 +1636,7 @@ func generateLinkFileContents(ctx context.Context, networkCfg api.SystemNetworkC
 	var buf bytes.Buffer
 
 	for _, i := range networkCfg.Interfaces {
-		maxMTU, err := getMaxMTUForMAC(ctx, i.Hwaddr, i.MTU)
+		maxMTU, err := getMaxMTUForMAC(ctx, i.Hwaddr, i.MTU, networkCfg.MaxMTU)
 		if err != nil {
 			return nil, err
 		}
@@ -1659,7 +1664,7 @@ func generateLinkFileContents(ctx context.Context, networkCfg api.SystemNetworkC
 
 	for _, b := range networkCfg.Bonds {
 		for _, member := range b.Members {
-			maxMTU, err := getMaxMTUForMAC(ctx, member, b.MTU)
+			maxMTU, err := getMaxMTUForMAC(ctx, member, b.MTU, networkCfg.MaxMTU)
 			if err != nil {
 				return nil, err
 			}
@@ -1908,7 +1913,7 @@ func generateNetworkFileContents(ctx context.Context, networkCfg api.SystemNetwo
 
 	// Create networks for each interface and its bridge.
 	for _, i := range networkCfg.Interfaces {
-		maxMTU, err := getMaxMTUForMAC(ctx, i.Hwaddr, i.MTU)
+		maxMTU, err := getMaxMTUForMAC(ctx, i.Hwaddr, i.MTU, networkCfg.MaxMTU)
 		if err != nil {
 			return nil, err
 		}
@@ -1916,9 +1921,9 @@ func generateNetworkFileContents(ctx context.Context, networkCfg api.SystemNetwo
 		configuredMTU := i.MTU
 		if configuredMTU == 0 {
 			configuredMTU = 1500
-		} else if configuredMTU > maxMTU {
-			configuredMTU = maxMTU
 		}
+
+		configuredMTU = min(configuredMTU, maxMTU)
 
 		// User side of veth device.
 		buf.Reset()
@@ -2007,11 +2012,11 @@ func generateNetworkFileContents(ctx context.Context, networkCfg api.SystemNetwo
 
 	// Create networks for each bond, its member(s), and its bridge.
 	for _, b := range networkCfg.Bonds {
-		maxMTU := capMTU(maxAllowedMTU, b.MTU)
+		maxMTU := capMTU(maxAllowedMTU, b.MTU, networkCfg.MaxMTU)
 
 		// Bond members.
 		for index, member := range b.Members {
-			mtu, err := getMaxMTUForMAC(ctx, member, b.MTU)
+			mtu, err := getMaxMTUForMAC(ctx, member, b.MTU, networkCfg.MaxMTU)
 			if err != nil {
 				return nil, err
 			}
@@ -2049,9 +2054,9 @@ func generateNetworkFileContents(ctx context.Context, networkCfg api.SystemNetwo
 		configuredMTU := b.MTU
 		if configuredMTU == 0 {
 			configuredMTU = 1500
-		} else if configuredMTU > maxMTU {
-			configuredMTU = maxMTU
 		}
+
+		configuredMTU = min(configuredMTU, maxMTU)
 
 		// User side of veth device.
 		buf.Reset()
@@ -2144,8 +2149,10 @@ func generateNetworkFileContents(ctx context.Context, networkCfg api.SystemNetwo
 		configuredMTU := v.MTU
 		if configuredMTU == 0 {
 			configuredMTU = 1500
-		} else if configuredMTU > maxAllowedMTU {
-			configuredMTU = maxAllowedMTU
+		}
+
+		if networkCfg.MaxMTU > 0 {
+			configuredMTU = min(configuredMTU, networkCfg.MaxMTU)
 		}
 
 		buf.Reset()
@@ -2176,8 +2183,10 @@ func generateNetworkFileContents(ctx context.Context, networkCfg api.SystemNetwo
 		configuredMTU := wg.MTU
 		if configuredMTU == 0 {
 			configuredMTU = 1280
-		} else if configuredMTU > maxAllowedMTU {
-			configuredMTU = maxAllowedMTU
+		}
+
+		if networkCfg.MaxMTU > 0 {
+			configuredMTU = min(configuredMTU, networkCfg.MaxMTU)
 		}
 
 		buf.Reset()
@@ -2544,17 +2553,25 @@ const maxAllowedMTU = 16384
 const defaultMaxMTU = 9000
 
 // capMTU limits the maximum MTU of a device to defaultMaxMTU. A higher configured MTU raises the
-// limit, up to the maximum MTU of the device.
-func capMTU(deviceMaxMTU int, configuredMTU int) int {
+// limit, up to the maximum MTU of the device. A user defined maximum MTU replaces that limit.
+func capMTU(deviceMaxMTU int, configuredMTU int, maxMTU int) int {
+	if maxMTU > 0 {
+		return min(deviceMaxMTU, maxMTU)
+	}
+
 	return min(deviceMaxMTU, max(defaultMaxMTU, configuredMTU))
 }
 
 // Determine the MTU to use for a given device: its maximum MTU, limited by capMTU. Because
 // device names can change, we use the underlying MAC when getting the maximum MTU.
-func getMaxMTUForMAC(ctx context.Context, mac string, configuredMTU int) (int, error) {
+func getMaxMTUForMAC(ctx context.Context, mac string, configuredMTU int, maxMTU int) (int, error) {
 	// To support testing, if an empty context is provided, return a
 	// default unique maximum MTU.
 	if ctx == context.TODO() {
+		if maxMTU > 0 {
+			return min(9009, maxMTU), nil
+		}
+
 		return max(9009, configuredMTU), nil
 	}
 
@@ -2577,7 +2594,7 @@ func getMaxMTUForMAC(ctx context.Context, mac string, configuredMTU int) (int, e
 		return -1, err
 	}
 
-	mtu = capMTU(mtu, configuredMTU)
+	mtu = capMTU(mtu, configuredMTU, maxMTU)
 
 	// Make sure the MTU isn't too small for IPv6.
 	if mtu < 1280 {
