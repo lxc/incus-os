@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/lxc/incus/v7/shared/subprocess"
 
@@ -189,6 +190,29 @@ func (n *OVN) configure(ctx context.Context) error {
 	_, err := subprocess.RunCommand("ovs-vsctl", args...)
 	if err != nil {
 		return err
+	}
+
+	// Apply the hardware offload setting, which OVS only reads on startup.
+	hwOffload, err := subprocess.RunCommand("ovs-vsctl", "--if-exists", "get", "open_vswitch", ".", "other_config:hw-offload")
+	if err != nil {
+		return err
+	}
+
+	if (strings.Trim(strings.TrimSpace(hwOffload), "\"") == "true") != n.state.Services.OVN.Config.HardwareOffload {
+		args = []string{"remove", "open_vswitch", ".", "other_config", "hw-offload"}
+		if n.state.Services.OVN.Config.HardwareOffload {
+			args = []string{"set", "open_vswitch", ".", "other_config:hw-offload=true"}
+		}
+
+		_, err = subprocess.RunCommand("ovs-vsctl", args...)
+		if err != nil {
+			return err
+		}
+
+		err = systemd.RestartUnit(ctx, "ovs-vswitchd.service")
+		if err != nil {
+			return err
+		}
 	}
 
 	// Write the OVN certificates (if provided).

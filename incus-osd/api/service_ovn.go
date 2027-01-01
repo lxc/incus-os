@@ -3,6 +3,7 @@ package api
 // ServiceOVNConfig represents additional configuration for the OVN service.
 type ServiceOVNConfig struct {
 	Enabled              bool   `json:"enabled"                          yaml:"enabled"`
+	HardwareOffload      bool   `json:"hardware_offload,omitempty"       yaml:"hardware_offload,omitempty"`
 	ICChassis            bool   `json:"ic_chassis,omitempty"             yaml:"ic_chassis,omitempty"`
 	Database             string `json:"database"                         yaml:"database"`
 	TLSClientCertificate string `json:"tls_client_certificate,omitempty" yaml:"tls_client_certificate,omitempty"`
