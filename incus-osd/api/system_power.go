@@ -3,6 +3,7 @@ package api
 // SystemPowerConfig holds power management related configuration for the system.
 type SystemPowerConfig struct {
 	CPU    *SystemPowerConfigCPU    `json:"cpu,omitempty"    yaml:"cpu,omitempty"`
+	PCI    []SystemPowerConfigPCI   `json:"pci,omitempty"    yaml:"pci,omitempty"`
 	Screen *SystemPowerConfigScreen `json:"screen,omitempty" yaml:"screen,omitempty"`
 }
 
@@ -15,6 +16,12 @@ type SystemPowerConfigCPU struct {
 	HaltPolling                 string `json:"halt_polling,omitempty"                  yaml:"halt_polling,omitempty"`
 }
 
+// SystemPowerConfigPCI holds power management related configuration for a PCI device.
+type SystemPowerConfigPCI struct {
+	PCIAddress             string `json:"pci_address"              yaml:"pci_address"`
+	RuntimePowerManagement string `json:"runtime_power_management" yaml:"runtime_power_management"`
+}
+
 // SystemPowerConfigScreen holds power management related configuration for screen.
 type SystemPowerConfigScreen struct {
 	BlankTimeout int `json:"blank_timeout,omitempty" yaml:"blank_timeout,omitempty"`
@@ -22,8 +29,9 @@ type SystemPowerConfigScreen struct {
 
 // SystemPowerState represents state for the system's power management configuration.
 type SystemPowerState struct {
-	CPU    SystemPowerStateCPU    `json:"cpu"    yaml:"cpu"`
-	Screen SystemPowerStateScreen `json:"screen" yaml:"screen"`
+	CPU    SystemPowerStateCPU    `json:"cpu"           yaml:"cpu"`
+	PCI    []SystemPowerStatePCI  `json:"pci,omitempty" yaml:"pci,omitempty"`
+	Screen SystemPowerStateScreen `json:"screen"        yaml:"screen"`
 }
 
 // SystemPowerStateCPU represents state for the system's CPU related power management configuration.
@@ -37,6 +45,13 @@ type SystemPowerStateCPU struct {
 	MaxIdleState                          string   `json:"max_idle_state"                           yaml:"max_idle_state"`
 	AvailableIdleStates                   []string `json:"available_idle_states"                    yaml:"available_idle_states"`
 	HaltPolling                           string   `json:"halt_polling,omitempty"                   yaml:"halt_polling,omitempty"`
+}
+
+// SystemPowerStatePCI represents state for the power management of a configured PCI device.
+type SystemPowerStatePCI struct {
+	PCIAddress             string `json:"pci_address"              yaml:"pci_address"`
+	RuntimePowerManagement string `json:"runtime_power_management" yaml:"runtime_power_management"`
+	RuntimeStatus          string `json:"runtime_status"           yaml:"runtime_status"`
 }
 
 // SystemPowerStateScreen represents state for the system's screen related power management configuration.

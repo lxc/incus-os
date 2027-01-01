@@ -70,3 +70,21 @@ def TestIncusOSAPISystemPower(install_image):
 
         if result["metadata"]["config"] != {"screen": {"blank_timeout": 10}}:
             raise IncusOSException("invalid config was applied")
+
+        # Send a PCI device which doesn't exist.
+        result = vm.APIRequest("/1.0/system/power", method="PUT", body=json.dumps({"config": {"pci": [{"pci_address": "0000:ff:1f.7", "runtime_power_management": "disabled"}]}}))
+        if result["error_code"] != 400:
+            raise IncusOSException("unexpected status code %d: %s" % (result["error_code"], result["error"]))
+
+        # Enable runtime power management on the host bridge.
+        result = vm.APIRequest("/1.0/system/power", method="PUT", body=json.dumps({"config": {"pci": [{"pci_address": "0000:00:00.0", "runtime_power_management": "enabled"}]}}))
+        if result["status_code"] != 200:
+            raise IncusOSException("unexpected status code %d: %s" % (result["error_code"], result["error"]))
+
+        # Verify the runtime power management setting is applied.
+        result = vm.APIRequest("/1.0/system/power")
+        if result["status_code"] != 200:
+            raise IncusOSException("unexpected status code %d: %s" % (result["error_code"], result["error"]))
+
+        if result["metadata"]["state"]["pci"][0]["runtime_power_management"] != "enabled":
+            raise IncusOSException("PCI runtime power management wasn't applied")
