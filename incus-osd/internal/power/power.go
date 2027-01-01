@@ -57,7 +57,7 @@ func ApplyPowerConfiguration(ctx context.Context, config api.SystemPowerConfig) 
 	defer reverter.Fail()
 
 	// Get the current power management state before applying the configuration.
-	currentState, err := GetPowerState(ctx)
+	currentState, err := GetPowerState(ctx, config)
 	if err != nil {
 		return err
 	}
@@ -77,6 +77,10 @@ func ApplyPowerConfiguration(ctx context.Context, config api.SystemPowerConfig) 
 		}
 
 		_ = applyCPUFrequencyBoosting(currentState.CPU.FrequencyBoosting)
+
+		for _, device := range currentState.PCI {
+			_ = applyPowerConfigurationPCI([]api.SystemPowerConfigPCI{{PCIAddress: device.PCIAddress, RuntimePowerManagement: device.RuntimePowerManagement}})
+		}
 	})
 
 	// Apply the power configuration for CPU, an empty one restores what has a known default.
@@ -86,6 +90,12 @@ func ApplyPowerConfiguration(ctx context.Context, config api.SystemPowerConfig) 
 	}
 
 	err = applyPowerConfigurationCPU(cpuConfig)
+	if err != nil {
+		return err
+	}
+
+	// Apply the power configuration for the PCI devices.
+	err = applyPowerConfigurationPCI(config.PCI)
 	if err != nil {
 		return err
 	}
@@ -111,6 +121,11 @@ func validatePowerConfiguration(config api.SystemPowerConfig) error {
 		if err != nil {
 			return err
 		}
+	}
+
+	err := validatePowerConfigurationPCI(config.PCI)
+	if err != nil {
+		return err
 	}
 
 	if config.Screen != nil {
@@ -425,8 +440,13 @@ func applyCPUFrequencyBoosting(option string) error {
 }
 
 // GetPowerState returns current power management related settings from the running system.
-func GetPowerState(_ context.Context) (api.SystemPowerState, error) {
+func GetPowerState(_ context.Context, config api.SystemPowerConfig) (api.SystemPowerState, error) {
 	cpuState, err := getPowerStateCPU()
+	if err != nil {
+		return api.SystemPowerState{}, err
+	}
+
+	pciState, err := getPowerStatePCI(config.PCI)
 	if err != nil {
 		return api.SystemPowerState{}, err
 	}
@@ -438,6 +458,7 @@ func GetPowerState(_ context.Context) (api.SystemPowerState, error) {
 
 	return api.SystemPowerState{
 		CPU:    cpuState,
+		PCI:    pciState,
 		Screen: screenState,
 	}, nil
 }
