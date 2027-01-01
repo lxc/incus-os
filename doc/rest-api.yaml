@@ -4506,6 +4506,11 @@ definitions:
     properties:
       cpu:
         $ref: "#/definitions/SystemPowerConfigCPU"
+      pci:
+        type: array
+        items:
+          $ref: "#/definitions/SystemPowerConfigPCI"
+        x-go-name: PCI
       screen:
         $ref: "#/definitions/SystemPowerConfigScreen"
     x-go-package: github.com/lxc/incus-os/incus-osd/api
@@ -4529,6 +4534,17 @@ definitions:
         type: string
         x-go-name: ScalingGovernor
     x-go-package: github.com/lxc/incus-os/incus-osd/api
+  SystemPowerConfigPCI:
+    type: object
+    title: SystemPowerConfigPCI holds power management related configuration for a PCI device.
+    properties:
+      pci_address:
+        type: string
+        x-go-name: PCIAddress
+      runtime_power_management:
+        type: string
+        x-go-name: RuntimePowerManagement
+    x-go-package: github.com/lxc/incus-os/incus-osd/api
   SystemPowerConfigScreen:
     type: object
     title: SystemPowerConfigScreen holds power management related configuration for screen.
@@ -4544,6 +4560,11 @@ definitions:
     properties:
       cpu:
         $ref: "#/definitions/SystemPowerStateCPU"
+      pci:
+        type: array
+        items:
+          $ref: "#/definitions/SystemPowerStatePCI"
+        x-go-name: PCI
       screen:
         $ref: "#/definitions/SystemPowerStateScreen"
     x-go-package: github.com/lxc/incus-os/incus-osd/api
@@ -4584,6 +4605,20 @@ definitions:
       scaling_governor:
         type: string
         x-go-name: ScalingGovernor
+    x-go-package: github.com/lxc/incus-os/incus-osd/api
+  SystemPowerStatePCI:
+    type: object
+    title: SystemPowerStatePCI represents state for the power management of a configured PCI device.
+    properties:
+      pci_address:
+        type: string
+        x-go-name: PCIAddress
+      runtime_power_management:
+        type: string
+        x-go-name: RuntimePowerManagement
+      runtime_status:
+        type: string
+        x-go-name: RuntimeStatus
     x-go-package: github.com/lxc/incus-os/incus-osd/api
   SystemPowerStateScreen:
     type: object
