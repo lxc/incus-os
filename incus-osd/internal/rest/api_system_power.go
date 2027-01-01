@@ -72,7 +72,7 @@ func (s *Server) apiSystemPower(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
 		// Get current state for power.
-		powerState, err := power.GetPowerState(r.Context())
+		powerState, err := power.GetPowerState(r.Context(), s.state.System.Power.Config)
 		if err != nil {
 			_ = response.InternalError(err).Render(w)
 
