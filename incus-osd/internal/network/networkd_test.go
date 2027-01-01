@@ -972,7 +972,7 @@ func TestNetworkFileGeneration(t *testing.T) {
 	require.Equal(t, "21-management.network", cfgs[13].Name)
 	require.Equal(t, "[Match]\nName=management\n\n[Link]\nMTUBytes=9000\n\n[Network]\nLinkLocalAddressing=no\nConfigureWithoutCarrier=yes\nIPv4ReversePathFilter=no\n", cfgs[13].Contents)
 	require.Equal(t, "22-uplink.network", cfgs[14].Name)
-	require.Equal(t, "[Match]\nName=uplink\n\n[Link]\nRequiredForOnline=yes\nRequiredFamilyForOnline=ipv4\nMTUBytes=1500\n\n[DHCP]\nClientIdentifier=mac\nRouteMetric=100\nUseMTU=true\n\n[DHCPv6]\nWithoutRA=solicit\n\n[Network]\nLinkLocalAddressing=ipv6\nIPv6AcceptRA=false\nDHCP=ipv4\n[Route]\nGateway=_dhcp4\nDestination=0.0.0.0/0\n\n", cfgs[14].Contents)
+	require.Equal(t, "[Match]\nName=uplink\n\n[Link]\nRequiredForOnline=yes\nRequiredFamilyForOnline=ipv4\nMTUBytes=1500\n\n[DHCP]\nClientIdentifier=mac\nRouteMetric=100\nUseMTU=true\n\n[DHCPv6]\nWithoutRA=solicit\n\n[Network]\nKeepMaster=yes\nLinkLocalAddressing=ipv6\nIPv6AcceptRA=false\nDHCP=ipv4\n[Route]\nGateway=_dhcp4\nDestination=0.0.0.0/0\n\n", cfgs[14].Contents)
 	require.Equal(t, "23-wg0.network", cfgs[15].Name)
 	require.Equal(t, "[Match]\nName=wg0\n\n[Link]\nMTUBytes=1280\n\n[Network]\nLinkLocalAddressing=no\nAddress=10.9.0.7/24\nAddress=fd25:6c9a:6c19::7/64\nIPv6AcceptRA=false\n[Route]\nGateway=10.9.0.3\nDestination=192.168.2.0/24\n\n", cfgs[15].Contents)
 
@@ -1038,7 +1038,7 @@ func TestNetworkFileGeneration(t *testing.T) {
 	require.Equal(t, "21-uplink.network", cfgs[5].Name)
 	require.Equal(t, "[Match]\nName=uplink\n\n[Link]\nMTUBytes=9000\n\n[Network]\nLinkLocalAddressing=no\nConfigureWithoutCarrier=yes\nIPv4ReversePathFilter=no\n", cfgs[5].Contents)
 	require.Equal(t, "22-management.network", cfgs[6].Name)
-	require.Equal(t, "[Match]\nName=management\n\n[Link]\nRequiredForOnline=yes\nRequiredFamilyForOnline=both\nMTUBytes=1500\n\n[DHCP]\nClientIdentifier=mac\nRouteMetric=100\nUseMTU=true\n\n[DHCPv6]\nWithoutRA=solicit\n\n[Network]\nLinkLocalAddressing=ipv6\nIPv6AcceptRA=true\nDHCP=ipv4\n", cfgs[6].Contents)
+	require.Equal(t, "[Match]\nName=management\n\n[Link]\nRequiredForOnline=yes\nRequiredFamilyForOnline=both\nMTUBytes=1500\n\n[DHCP]\nClientIdentifier=mac\nRouteMetric=100\nUseMTU=true\n\n[DHCPv6]\nWithoutRA=solicit\n\n[Network]\nKeepMaster=yes\nLinkLocalAddressing=ipv6\nIPv6AcceptRA=true\nDHCP=ipv4\n", cfgs[6].Contents)
 }
 
 func TestVLANTags(t *testing.T) {
@@ -1312,8 +1312,8 @@ func TestLinkLocalAddresses(t *testing.T) {
 	require.Contains(t, contents["20-_vmgmt.network"], "\nAddress=10.0.0.10/24\n")
 	require.NotContains(t, contents["20-_vmgmt.network"], "Address=link-local")
 
-	require.Equal(t, "[Match]\nName=fabric6\n\n[Link]\nRequiredForOnline=no\nMTUBytes=1500\n\n[DHCP]\nClientIdentifier=mac\nRouteMetric=100\nUseMTU=true\n\n[DHCPv6]\nWithoutRA=solicit\n\n[Network]\nLinkLocalAddressing=ipv6\nIPv4ReversePathFilter=no\nIPv6AcceptRA=false\n", contents["22-fabric6.network"])
-	require.Equal(t, "[Match]\nName=fabric4\n\n[Link]\nRequiredForOnline=no\nMTUBytes=1500\n\n[DHCP]\nClientIdentifier=mac\nRouteMetric=100\nUseMTU=true\n\n[DHCPv6]\nWithoutRA=solicit\n\n[Network]\nLinkLocalAddressing=ipv4\nIPv6AcceptRA=false\n", contents["22-fabric4.network"])
+	require.Equal(t, "[Match]\nName=fabric6\n\n[Link]\nRequiredForOnline=no\nMTUBytes=1500\n\n[DHCP]\nClientIdentifier=mac\nRouteMetric=100\nUseMTU=true\n\n[DHCPv6]\nWithoutRA=solicit\n\n[Network]\nKeepMaster=yes\nLinkLocalAddressing=ipv6\nIPv4ReversePathFilter=no\nIPv6AcceptRA=false\n", contents["22-fabric6.network"])
+	require.Equal(t, "[Match]\nName=fabric4\n\n[Link]\nRequiredForOnline=no\nMTUBytes=1500\n\n[DHCP]\nClientIdentifier=mac\nRouteMetric=100\nUseMTU=true\n\n[DHCPv6]\nWithoutRA=solicit\n\n[Network]\nKeepMaster=yes\nLinkLocalAddressing=ipv4\nIPv6AcceptRA=false\n", contents["22-fabric4.network"])
 	require.Contains(t, contents["22-fabric.network"], "\nRequiredForOnline=no\n")
 	require.Contains(t, contents["22-fabric.network"], "\nLinkLocalAddressing=yes\n")
 }
