@@ -44,6 +44,9 @@ type SystemNetworkConfig struct {
 	// initial update checks may fail due to being unable to resolve hostnames.
 	IgnoreServiceChecks bool `json:"ignore_service_checks,omitempty" yaml:"ignore_service_checks,omitempty"`
 
+	// If defined, the highest MTU to use on any device, including the physical devices and bridges.
+	MaxMTU int `json:"max_mtu,omitempty" yaml:"max_mtu,omitempty"`
+
 	DNS   *SystemNetworkDNS   `json:"dns,omitempty"   yaml:"dns,omitempty"`
 	Time  *SystemNetworkTime  `json:"time,omitempty"  yaml:"time,omitempty"`
 	Proxy *SystemNetworkProxy `json:"proxy,omitempty" yaml:"proxy,omitempty"`

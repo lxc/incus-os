@@ -18,14 +18,14 @@ import (
 	"github.com/lxc/incus-os/incus-osd/api"
 )
 
-func validateInterfaces(ctx context.Context, interfaces []api.SystemNetworkInterface, requireValidMAC bool) error {
+func validateInterfaces(ctx context.Context, interfaces []api.SystemNetworkInterface, maxMTU int, requireValidMAC bool) error {
 	for index, iface := range interfaces {
 		err := validateName(iface.Name)
 		if err != nil {
 			return fmt.Errorf("interface %d %s", index, err.Error())
 		}
 
-		err = validateMTU(iface.MTU)
+		err = validateMTU(iface.MTU, maxMTU)
 		if err != nil {
 			return fmt.Errorf("interface %d %s", index, err.Error())
 		}
@@ -90,7 +90,7 @@ func validateInterfaces(ctx context.Context, interfaces []api.SystemNetworkInter
 	return nil
 }
 
-func validateBonds(ctx context.Context, bonds []api.SystemNetworkBond, requireValidMAC bool) error {
+func validateBonds(ctx context.Context, bonds []api.SystemNetworkBond, maxMTU int, requireValidMAC bool) error {
 	for index, bond := range bonds {
 		err := validateName(bond.Name)
 		if err != nil {
@@ -102,7 +102,7 @@ func validateBonds(ctx context.Context, bonds []api.SystemNetworkBond, requireVa
 			return fmt.Errorf("bond %d %s", index, err.Error())
 		}
 
-		err = validateMTU(bond.MTU)
+		err = validateMTU(bond.MTU, maxMTU)
 		if err != nil {
 			return fmt.Errorf("bond %d %s", index, err.Error())
 		}
@@ -234,7 +234,7 @@ func validateVLANs(cfg *api.SystemNetworkConfig) error {
 			return fmt.Errorf("vlan %d ID %d out of range", index, vlan.ID)
 		}
 
-		err = validateMTU(vlan.MTU)
+		err = validateMTU(vlan.MTU, cfg.MaxMTU)
 		if err != nil {
 			return fmt.Errorf("vlan %d %s", index, err.Error())
 		}
@@ -289,7 +289,7 @@ func validateWireguard(cfg *api.SystemNetworkConfig) error {
 			return fmt.Errorf("wireguard %d %s", index, err.Error())
 		}
 
-		err = validateMTU(wg.MTU)
+		err = validateMTU(wg.MTU, cfg.MaxMTU)
 		if err != nil {
 			return fmt.Errorf("wireguard %d %s", index, err.Error())
 		}
@@ -576,9 +576,22 @@ func validateFirewall(rules []api.SystemNetworkFirewallRule) error {
 	return nil
 }
 
-func validateMTU(mtu int) error {
+func validateMTU(mtu int, maxMTU int) error {
 	if mtu < 0 || mtu > maxAllowedMTU {
 		return errors.New("MTU out of range")
+	}
+
+	if maxMTU > 0 && mtu > maxMTU {
+		return fmt.Errorf("MTU is higher than the maximum MTU of %d", maxMTU)
+	}
+
+	return nil
+}
+
+func validateMaxMTU(maxMTU int) error {
+	// A value of zero means no limit, anything else must be able to support IPv6.
+	if maxMTU != 0 && (maxMTU < 1280 || maxMTU > maxAllowedMTU) {
+		return errors.New("maximum MTU out of range")
 	}
 
 	return nil

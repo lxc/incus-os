@@ -1176,21 +1176,25 @@ func TestCapMTU(t *testing.T) {
 	t.Parallel()
 
 	// Without a higher configured MTU, the device MTU stays at 9000 or below.
-	require.Equal(t, 9000, capMTU(9216, 0))
-	require.Equal(t, 9000, capMTU(9216, 1500))
-	require.Equal(t, 1500, capMTU(1500, 0))
+	require.Equal(t, 9000, capMTU(9216, 0, 0))
+	require.Equal(t, 9000, capMTU(9216, 1500, 0))
+	require.Equal(t, 1500, capMTU(1500, 0, 0))
 
 	// A configured MTU above 9000 raises the limit, up to the device maximum.
-	require.Equal(t, 9100, capMTU(9216, 9100))
-	require.Equal(t, 9216, capMTU(9216, 9600))
+	require.Equal(t, 9100, capMTU(9216, 9100, 0))
+	require.Equal(t, 9216, capMTU(9216, 9600, 0))
+
+	// A maximum MTU replaces the default limit.
+	require.Equal(t, 1500, capMTU(9216, 0, 1500))
+	require.Equal(t, 9216, capMTU(9216, 0, 12000))
 }
 
 func TestMTUAbove9000(t *testing.T) {
 	t.Parallel()
 
-	require.NoError(t, validateMTU(9216))
-	require.NoError(t, validateMTU(16384))
-	require.Error(t, validateMTU(16385))
+	require.NoError(t, validateMTU(9216, 0))
+	require.NoError(t, validateMTU(16384, 0))
+	require.Error(t, validateMTU(16385, 0))
 
 	networkCfg := api.SystemNetworkConfig{
 		Interfaces: []api.SystemNetworkInterface{
@@ -1243,6 +1247,48 @@ func TestMTUAbove9000(t *testing.T) {
 	require.Contains(t, contents["21-_buplink.network"], "\nMTUBytes=9200\n")
 	require.Contains(t, contents["21-uplink.network"], "\nMTUBytes=9200\n")
 	require.Contains(t, contents["22-underlay.network"], "\nMTUBytes=9200\n")
+}
+
+func TestMaxMTU(t *testing.T) {
+	t.Parallel()
+
+	require.NoError(t, validateMaxMTU(0))
+	require.NoError(t, validateMaxMTU(1500))
+	require.Error(t, validateMaxMTU(1000))
+	require.Error(t, validateMaxMTU(16385))
+
+	require.NoError(t, validateMTU(1500, 1500))
+	require.Error(t, validateMTU(9000, 1500))
+
+	networkCfg := api.SystemNetworkConfig{
+		MaxMTU: 1400,
+		Interfaces: []api.SystemNetworkInterface{
+			{
+				Name:   "eno1",
+				Hwaddr: "aa:bb:cc:dd:ee:01",
+			},
+		},
+		VLANs: []api.SystemNetworkVLAN{
+			{
+				Name:   "underlay",
+				Parent: "eno1",
+				ID:     10,
+			},
+		},
+	}
+
+	links, err := generateLinkFileContents(context.TODO(), networkCfg)
+	require.NoError(t, err)
+	require.Len(t, links, 1)
+	require.Contains(t, links[0].Contents, "\nMTUBytes=1400\n")
+
+	cfgs, err := generateNetworkFileContents(context.TODO(), networkCfg)
+	require.NoError(t, err)
+
+	// Every device stays at or below the maximum MTU.
+	for _, cfg := range cfgs {
+		require.Contains(t, cfg.Contents, "\nMTUBytes=1400\n", cfg.Name)
+	}
 }
 
 func TestLinkLocalAddresses(t *testing.T) {

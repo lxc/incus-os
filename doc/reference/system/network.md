@@ -48,6 +48,8 @@ The following top-level network configuration options can be set:
 
 * `ignore_service_checks`: If true, don't wait for DNS and NTP to be configured and available; most systems shouldn't need to set this.
 
+* `max_mtu`: If defined, the highest MTU to use on any device, see [MTU](#mtu).
+
 * `interfaces`: Zero or more interfaces that should be configured for the system.
 
 * `bonds`: Zero or more bonds that should be configured for the system.
@@ -121,6 +123,8 @@ The bridge created on top of an interface or bond only lets through traffic with
 Interfaces, bonds, VLANs and WireGuard interfaces accept an `mtu` option of up to 16384. If not specified, it defaults to 1500, or 1280 for WireGuard. IncusOS lowers the value to what the hardware supports.
 
 The physical devices and the bridge of an interface or bond run at the maximum MTU of the hardware, up to 9000. This lets instances on the bridge use jumbo frames. If the interface or bond has an `mtu` above 9000, that value replaces the 9000 limit. Use this for networks that carry encapsulated traffic, such as a VXLAN underlay, where the encapsulation adds 50 bytes or more to each frame.
+
+The system-wide `max_mtu` option sets the highest MTU used on any device, replacing the 9000 limit of the physical devices and bridges. It accepts a value between 1280 and 16384, and no `mtu` option can then be set above it. Use this to keep jumbo frames off the physical devices, for example setting `max_mtu` to `1500` on hardware where jumbo frames increase power usage.
 
 A VLAN runs on top of its parent interface or bond, so its MTU cannot be higher than the `mtu` of the parent. For a VLAN with an `mtu` above 1500, also set at least that `mtu` on the parent.
 
